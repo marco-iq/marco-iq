@@ -37,3 +37,16 @@ The admin key is kept in the current browser tab's session storage and is sent o
 
 ## Data integrity
 The system currently stores manually researched scores and evidence. It does **not** fetch live prices, an economic calendar, official economic releases, or central-bank data automatically. Do not treat it as an automated live macro feed or as a trade signal. Automatic data ingestion and scheduled/event-driven updates are a later development phase.
+
+
+## Phase 2: FRED macro observations
+
+The backend now includes a first read-only macro data ingestion provider for USD indicators using the Federal Reserve Bank of St. Louis FRED API. Supported series include headline/core CPI, unemployment, nonfarm payrolls, average hourly earnings, real GDP, retail sales, industrial production and the federal funds rate.
+
+1. Create a FRED API key from the official FRED website.
+2. In the Render service environment, add `FRED_API_KEY` as a secret. Do not put the key in GitHub or the browser dashboard.
+3. After deployment, check `/data/catalog` to confirm the provider is configured.
+4. Use the protected `POST /data/ingest/fred` endpoint with the `X-Admin-Key` header. Optional query parameters are repeated `series_ids` values and `start_date=YYYY-MM-DD`. With no series IDs, all supported series are fetched.
+5. Read stored observations from `GET /data/observations`, optionally filtered by `currency` and `indicator`.
+
+FRED ingestion stores source, units, frequency, observation date and fetch timestamp. It does not yet automatically alter currency scores; analyst interpretation and score-change audit remain separate until the next development phase. FRED API access is subject to its terms and rate limits.
