@@ -174,6 +174,105 @@ def ingest_fred(series_ids: list[str] | None = None, start_date: str = "2015-01-
         raise HTTPException(502, "FRED data request failed: " + str(exc))
     return {"saved_or_updated": saved, "series": requested, "provider": "FRED", "fetched_at": fetched_at}
 
+
+def _growth_signal(value):
+    """Map year-over-year growth into a conservative -5..+5 macro signal."""
+    if value >= 4: return 3.0
+    if value >= 2: return 2.0
+    if value >= 0.5: return 1.0
+    if value <= -3: return -3.0
+    if value <= -1.5: return -2.0
+    if value <= -0.5: return -1.0
+    return 0.0
+
+def _get_macro_series(conn, indicator, limit=30):
+    return conn.execute(text("""SELECT observation_date,value FROM macro_observations
+        WHERE currency='USD' AND indicator=:indicator
+        ORDER BY observation_date DESC LIMIT :limit"""),
+        {"indicator": indicator, "limit": limit}).mappings().all()
+
+def _yoy_change(rows):
+    if len(rows) < 2: return None
+    latest = rows[0]
+    latest_date = datetime.strptime(latest["observation_date"], "%Y-%m-%d").date()
+    target = latest_date.replace(year=latest_date.year - 1)
+    prior = None
+    for row in rows[1:]:
+        row_date = datetime.strptime(row["observation_date"], "%Y-%m-%d").date()
+        if row_date <= target:
+            prior = row
+            break
+    if prior is None or float(prior["value"]) == 0: return None
+    return (float(latest["value"]) / float(prior["value"]) - 1) * 100
+
+def _gdp_qoq_annualized(rows):
+    if len(rows) < 2 or float(rows[1]["value"]) == 0: return None
+    qoq = float(rows[0]["value"]) / float(rows[1]["value"]) - 1
+    return ((1 + qoq) ** 4 - 1) * 100
+
+@app.post("/data/analyze/fred", dependencies=[Depends(require_admin)])
+def analyze_fred():
+    """Create a provisional USD fundamentals score from stored FRED observations."""
+    with db() as conn:
+        series = {name: _get_macro_series(conn, name) for name in (
+            "nonfarm_payrolls", "unemployment_rate", "real_gdp",
+            "retail_sales", "industrial_production")}
+        signals = {}
+        details = []
+
+        payroll_yoy = _yoy_change(series["nonfarm_payrolls"])
+        if payroll_yoy is not None:
+            signals["nonfarm_payrolls"] = _growth_signal(payroll_yoy)
+            details.append(f"Nonfarm payrolls: {payroll_yoy:.2f}% year over year; signal {signals['nonfarm_payrolls']:+.1f}.")
+
+        unemployment = series["unemployment_rate"]
+        if len(unemployment) >= 2:
+            latest_u = float(unemployment[0]["value"])
+            latest_date = datetime.strptime(unemployment[0]["observation_date"], "%Y-%m-%d").date()
+            target = latest_date.replace(year=latest_date.year - 1)
+            prior_u = next((float(r["value"]) for r in unemployment[1:]
+                            if datetime.strptime(r["observation_date"], "%Y-%m-%d").date() <= target), None)
+            if prior_u is not None:
+                delta = latest_u - prior_u
+                signal = 2.0 if delta <= -0.5 else 1.0 if delta <= -0.2 else -2.0 if delta >= 0.5 else -1.0 if delta >= 0.2 else 0.0
+                signals["unemployment_rate"] = signal
+                details.append(f"Unemployment: {latest_u:.2f}% versus {prior_u:.2f}% one year earlier; signal {signal:+.1f}.")
+
+        gdp_growth = _gdp_qoq_annualized(series["real_gdp"])
+        if gdp_growth is not None:
+            signal = 3.0 if gdp_growth >= 3 else 2.0 if gdp_growth >= 1.5 else 1.0 if gdp_growth >= 0.5 else -3.0 if gdp_growth <= -2 else -2.0 if gdp_growth <= -1 else -1.0 if gdp_growth <= -0.5 else 0.0
+            signals["real_gdp"] = signal
+            details.append(f"Real GDP: latest quarter annualized growth estimate {gdp_growth:.2f}%; signal {signal:+.1f}.")
+
+        for indicator, label in (("retail_sales", "Retail sales"), ("industrial_production", "Industrial production")):
+            change = _yoy_change(series[indicator])
+            if change is not None:
+                signals[indicator] = _growth_signal(change)
+                details.append(f"{label}: {change:.2f}% year over year; signal {signals[indicator]:+.1f}.")
+
+        if not signals:
+            raise HTTPException(409, "Not enough stored observations to calculate a fundamentals score. Run FRED ingestion first.")
+
+        fundamentals = round(sum(signals.values()) / len(signals), 2)
+        row = conn.execute(text("SELECT pillars FROM scores WHERE currency='USD'")).mappings().first()
+        pillars = json.loads(row["pillars"]) if row else {k: 0 for k in PILLARS}
+        previous = weighted(pillars)
+        pillars["fundamentals"] = fundamentals
+        explanation = ("Provisional FRED-based USD fundamentals assessment. " +
+                       "Only growth and labour-market indicators are scored; inflation, Fed policy, yields, expectations and risk are not automatically inferred. " +
+                       "Signals: " + " ".join(details))
+        now = datetime.now(timezone.utc).isoformat()
+        conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+            updated_at=:updated,explanation=:explanation WHERE currency='USD'"""),
+            {"pillars": json.dumps(pillars), "previous": previous, "updated": now, "explanation": explanation})
+
+    current = weighted(pillars)
+    return {"currency": "USD", "fundamentals_score": fundamentals,
+            "previous_total_score": previous, "new_total_score": current,
+            "stance": stance(current), "signals": signals,
+            "indicators_used": list(signals), "explanation": explanation,
+            "warning": "Provisional rules-based analysis, not a complete macro forecast or trading signal."}
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "Marco IQ Engine", "database": engine.dialect.name, "live_data_connected": False, "fred_provider_configured": bool(os.getenv("FRED_API_KEY"))}
