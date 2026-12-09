@@ -49,6 +49,24 @@ def init():
                 id INTEGER PRIMARY KEY AUTOINCREMENT, currency TEXT NOT NULL, title TEXT NOT NULL,
                 event_date TEXT, pillar TEXT NOT NULL, impact FLOAT NOT NULL, details TEXT NOT NULL DEFAULT '',
                 source_url TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"""))
+        if engine.dialect.name == "postgresql":
+            conn.execute(text("""CREATE TABLE IF NOT EXISTS central_bank_assessments (
+                id BIGSERIAL PRIMARY KEY, currency TEXT NOT NULL, bank_name TEXT NOT NULL,
+                policy_rate FLOAT, decision_date TEXT, decision TEXT NOT NULL DEFAULT 'unknown',
+                vote_split TEXT NOT NULL DEFAULT '', guidance TEXT NOT NULL DEFAULT 'unknown',
+                balance_sheet_stance TEXT NOT NULL DEFAULT 'unknown',
+                market_expectation TEXT NOT NULL DEFAULT 'unknown', score FLOAT NOT NULL,
+                explanation TEXT NOT NULL, source_name TEXT NOT NULL, source_url TEXT NOT NULL,
+                assessed_at TEXT NOT NULL)"""))
+        else:
+            conn.execute(text("""CREATE TABLE IF NOT EXISTS central_bank_assessments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, currency TEXT NOT NULL, bank_name TEXT NOT NULL,
+                policy_rate FLOAT, decision_date TEXT, decision TEXT NOT NULL DEFAULT 'unknown',
+                vote_split TEXT NOT NULL DEFAULT '', guidance TEXT NOT NULL DEFAULT 'unknown',
+                balance_sheet_stance TEXT NOT NULL DEFAULT 'unknown',
+                market_expectation TEXT NOT NULL DEFAULT 'unknown', score FLOAT NOT NULL,
+                explanation TEXT NOT NULL, source_name TEXT NOT NULL, source_url TEXT NOT NULL,
+                assessed_at TEXT NOT NULL)"""))
         conn.execute(text("""CREATE TABLE IF NOT EXISTS macro_observations (
             currency TEXT NOT NULL, indicator TEXT NOT NULL, observation_date TEXT NOT NULL,
             value FLOAT NOT NULL, units TEXT NOT NULL DEFAULT '', frequency TEXT NOT NULL DEFAULT '',
@@ -90,6 +108,121 @@ class EvidenceInput(BaseModel):
     impact: float = Field(ge=-5, le=5)
     details: str = ""
     source_url: str = ""
+
+
+class CentralBankAssessmentInput(BaseModel):
+    bank_name: str = Field(min_length=2, max_length=100)
+    policy_rate: float | None = Field(default=None, ge=-2, le=50)
+    decision_date: str | None = None
+    decision: str = Field(default="unknown", pattern="^(hike|hold|cut|unknown)$")
+    vote_split: str = Field(default="", max_length=100)
+    guidance: str = Field(default="unknown", pattern="^(hawkish|neutral|dovish|unknown)$")
+    balance_sheet_stance: str = Field(default="unknown", pattern="^(tightening|neutral|easing|unknown)$")
+    market_expectation: str = Field(default="unknown", pattern="^(hikes|hold|cuts|unknown)$")
+    explanation: str = Field(min_length=5, max_length=3000)
+    source_name: str = Field(min_length=2, max_length=150)
+    source_url: str = Field(min_length=8, max_length=1000)
+
+
+def central_bank_score(body):
+    """Transparent directional score; no unverified policy-rate level scoring."""
+    score = 0.0
+    components = []
+    guidance_points = {"hawkish": 2.0, "neutral": 0.0, "dovish": -2.0}
+    balance_points = {"tightening": 1.0, "neutral": 0.0, "easing": -1.0}
+    if body.guidance != "unknown":
+        points = guidance_points[body.guidance]
+        score += points
+        components.append(f"guidance {body.guidance} ({points:+.1f})")
+    if body.balance_sheet_stance != "unknown":
+        points = balance_points[body.balance_sheet_stance]
+        score += points
+        components.append(f"balance sheet {body.balance_sheet_stance} ({points:+.1f})")
+    surprise = {
+        ("hike", "hold"): 1.0, ("hike", "cuts"): 1.0,
+        ("cut", "hold"): -1.0, ("cut", "hikes"): -1.0,
+        ("hold", "hikes"): -1.0, ("hold", "cuts"): 1.0,
+    }
+    key = (body.decision, body.market_expectation)
+    if key in surprise:
+        points = surprise[key]
+        score += points
+        components.append(f"decision versus stated expectation ({points:+.1f})")
+    return round(max(-5.0, min(5.0, score)), 2), components
+
+
+@app.get("/central-banks")
+def get_central_banks():
+    with db() as conn:
+        rows = conn.execute(text("""SELECT a.* FROM central_bank_assessments a
+            JOIN (SELECT currency, MAX(id) AS latest_id FROM central_bank_assessments GROUP BY currency) latest
+            ON a.id=latest.latest_id ORDER BY a.currency""")).mappings().all()
+    return {"assessments": [dict(r) for r in rows], "count": len(rows),
+            "note": "Latest manually verified assessment per currency. This endpoint does not fetch central-bank data automatically."}
+
+
+@app.get("/central-banks/history")
+def central_bank_history(currency: str | None = None, limit: int = 50):
+    limit = max(1, min(200, limit))
+    with db() as conn:
+        if currency:
+            cur = currency.upper()
+            if cur not in CURRENCIES:
+                raise HTTPException(400, "Unsupported currency")
+            rows = conn.execute(text("""SELECT * FROM central_bank_assessments
+                WHERE currency=:currency ORDER BY id DESC LIMIT :limit"""),
+                {"currency": cur, "limit": limit}).mappings().all()
+        else:
+            rows = conn.execute(text("SELECT * FROM central_bank_assessments ORDER BY id DESC LIMIT :limit"),
+                                {"limit": limit}).mappings().all()
+    return {"history": [dict(r) for r in rows], "count": len(rows)}
+
+
+@app.post("/central-banks/{currency}", status_code=201, dependencies=[Depends(require_admin)])
+def record_central_bank_assessment(currency: str, body: CentralBankAssessmentInput):
+    cur = currency.upper()
+    if cur not in CURRENCIES:
+        raise HTTPException(400, "Unsupported currency")
+    if body.decision_date:
+        try:
+            datetime.strptime(body.decision_date, "%Y-%m-%d")
+        except ValueError:
+            raise HTTPException(400, "decision_date must use YYYY-MM-DD")
+    if not body.source_url.startswith(("https://", "http://")):
+        raise HTTPException(400, "source_url must be an HTTP or HTTPS URL")
+    score, components = central_bank_score(body)
+    now = datetime.now(timezone.utc).isoformat()
+    score_components = ", ".join(components) if components else "No directional scoring inputs supplied"
+    assessment_explanation = (f"{body.bank_name}: {body.explanation} "
+        f"Rule-based central-bank score {score:+.2f}/5. Components: {score_components}. "
+        "Policy-rate level and vote split are recorded as context, not independently scored. "
+        "Decision surprise is only approximated against the submitted expectation; no market-pricing feed is connected.")
+    with db() as conn:
+        conn.execute(text("""INSERT INTO central_bank_assessments
+            (currency,bank_name,policy_rate,decision_date,decision,vote_split,guidance,
+             balance_sheet_stance,market_expectation,score,explanation,source_name,source_url,assessed_at)
+            VALUES(:currency,:bank_name,:policy_rate,:decision_date,:decision,:vote_split,:guidance,
+             :balance_sheet_stance,:market_expectation,:score,:explanation,:source_name,:source_url,:assessed_at)"""),
+            {"currency": cur, "bank_name": body.bank_name, "policy_rate": body.policy_rate,
+             "decision_date": body.decision_date, "decision": body.decision, "vote_split": body.vote_split,
+             "guidance": body.guidance, "balance_sheet_stance": body.balance_sheet_stance,
+             "market_expectation": body.market_expectation, "score": score,
+             "explanation": assessment_explanation, "source_name": body.source_name,
+             "source_url": body.source_url, "assessed_at": now})
+        old = conn.execute(text("SELECT pillars FROM scores WHERE currency=:currency"),
+                           {"currency": cur}).mappings().first()
+        pillars = json.loads(old["pillars"]) if old else {k: 0 for k in PILLARS}
+        previous = weighted(pillars)
+        pillars["central"] = score
+        conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+            updated_at=:updated,explanation=:explanation WHERE currency=:currency"""),
+            {"pillars": json.dumps(pillars), "previous": previous, "updated": now,
+             "explanation": assessment_explanation, "currency": cur})
+    return {"currency": cur, "bank_name": body.bank_name, "central_score": score,
+            "previous_total_score": previous, "new_total_score": weighted(pillars),
+            "stance": stance(weighted(pillars)), "score_components": components,
+            "saved_to_history": True, "source": body.source_name, "assessed_at": now,
+            "warning": "Assessment is only as current as the verified information submitted. No automatic central-bank feed is connected."}
 
 
 # First supported provider: FRED. API key is configured as a server-side secret.
