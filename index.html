@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1220">
+<title>Marco IQ | Institutional Macro Intelligence</title>
+<style>
+:root{--bg:#08111f;--panel:#101c2d;--panel2:#142238;--line:#263750;--txt:#e8eef7;--muted:#91a2ba;--green:#35c98a;--red:#ff6b78;--amber:#f2bd57;--blue:#69a9ff}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(140deg,#07101d,#0c1728 60%,#101b2c);color:var(--txt);font:14px/1.5 Inter,system-ui,Arial,sans-serif}
+header{padding:22px clamp(16px,4vw,48px);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{font-size:23px;font-weight:800;letter-spacing:.04em}.brand span{color:var(--blue)}.sub{color:var(--muted);font-size:12px}
+.wrap{max-width:1400px;margin:auto;padding:22px clamp(12px,3vw,36px) 50px}
+.top{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.panel,.metric{background:rgba(16,28,45,.94);border:1px solid var(--line);border-radius:14px;padding:16px;min-width:0}
+.metric small,.muted{color:var(--muted)}.metric strong{display:block;font-size:25px;margin-top:4px}
+h2{font-size:17px;margin:0 0 12px}h3{font-size:14px;margin:0 0 8px}
+.tabs{display:flex;gap:8px;overflow:auto;margin:18px 0}.tab,button,select,input{font:inherit}
+.tab,button{border:1px solid var(--line);background:var(--panel2);color:var(--txt);border-radius:9px;padding:9px 13px;cursor:pointer}
+.tab.active{background:#1d3a5d;border-color:#477cb8}
+button.primary{background:#22548b;border-color:#397bbd}
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+input,select,textarea{background:#091524;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px;min-width:0}
+input{flex:1;min-width:170px}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);font-weight:600}
+.scroll{overflow:auto}.score{font-weight:800;font-variant-numeric:tabular-nums}.bull{color:var(--green)}.bear{color:var(--red)}.neutral{color:var(--amber)}
+.pill{display:inline-block;border:1px solid var(--line);border-radius:20px;padding:2px 8px;color:var(--muted);font-size:11px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+label{display:block;color:var(--muted);font-size:12px;margin:8px 0 4px}
+.fieldgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+textarea{width:100%;min-height:76px}
+.notice{border-left:3px solid var(--amber);padding:10px 12px;background:#241f16;color:#e7d8b5;border-radius:7px;margin:12px 0}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.small{font-size:12px;color:var(--muted)}.empty{color:var(--muted);padding:18px;text-align:center}
+.hidden{display:none!important}
+@media(max-width:850px){.top{grid-template-columns:repeat(2,1fr)}.grid2,.grid3{grid-template-columns:1fr}.fieldgrid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:460px){.metric strong{font-size:20px}.wrap{padding-left:10px;padding-right:10px}th,td{padding:8px 6px}}
+</style></head>
+<body>
+<header><div><div class="brand">MARCO <span>IQ</span></div><div class="sub">INSTITUTIONAL MACRO INTELLIGENCE • FX STRATEGY</div></div><div class="sub" id="updated">Local workspace • No live feed connected</div></header>
+<main class="wrap">
+<div class="top">
+ <div class="metric"><small>Strongest currency</small><strong id="strongest">—</strong><span class="small" id="strongestScore">Awaiting scores</span></div>
+ <div class="metric"><small>Weakest currency</small><strong id="weakest">—</strong><span class="small" id="weakestScore">Awaiting scores</span></div>
+ <div class="metric"><small>Most bullish pair</small><strong id="bestPair">—</strong><span class="small" id="bestPairScore">—</span></div>
+ <div class="metric"><small>Most bearish pair</small><strong id="worstPair">—</strong><span class="small" id="worstPairScore">—</span></div>
+</div>
+<div class="notice"><b>Data integrity:</b> Scores start neutral. This workspace does not claim to have live economic data. Enter verified releases and analysis, or connect the backend to trusted data providers before using scores for trading decisions.</div>
+<div class="tabs">
+<button class="tab active" data-tab="overview">Overview</button><button class="tab" data-tab="currencies">Currency scorecard</button><button class="tab" data-tab="pairs">28 FX pairs</button><button class="tab" data-tab="events">Events & evidence</button><button class="tab" data-tab="method">Methodology</button>
+</div>
+<section id="overview" class="view">
+<div class="grid2">
+<div class="panel"><h2>Currency strength snapshot</h2><div class="scroll"><table><thead><tr><th>Currency</th><th>Score</th><th>Macro stance</th></tr></thead><tbody id="overviewCurrencies"></tbody></table></div></div>
+<div class="panel"><h2>Pair opportunities</h2><div class="scroll"><table><thead><tr><th>Pair</th><th>Score</th><th>Bias</th></tr></thead><tbody id="overviewPairs"></tbody></table></div></div>
+</div></section>
+<section id="currencies" class="view hidden"><div class="panel"><h2>Institutional currency scorecard</h2><p class="small">Pillar inputs use a -5 to +5 scale. Weighted score is calculated automatically.</p><div class="scroll"><table><thead><tr><th>Currency</th><th>Fundamentals 30%</th><th>Central bank 25%</th><th>Yields 20%</th><th>Inflation/jobs 15%</th><th>Risk 10%</th><th>Score</th><th>Stance</th></tr></thead><tbody id="currencyRows"></tbody></table></div><div class="actions"><button class="primary" id="saveScores">Save score changes</button><button id="exportScores">Export scorecard CSV</button><button id="resetScores">Reset to neutral</button></div></div></section>
+<section id="pairs" class="view hidden"><div class="panel"><h2>28-pair relative strength matrix</h2><div class="controls"><input id="pairSearch" placeholder="Search pair or currency"><select id="pairFilter"><option value="all">All outlooks</option><option value="bull">Bullish</option><option value="bear">Bearish</option><option value="neutral">Neutral</option></select><select id="pairHorizon"><option>1–3 month macro</option><option>Daily tactical</option></select></div><div class="scroll"><table><thead><tr><th>Pair</th><th>Base score</th><th>Quote score</th><th>Relative score</th><th>Macro outlook</th><th>Horizon</th></tr></thead><tbody id="pairRows"></tbody></table></div><p class="small">Pair score = base currency score minus quote currency score. This is a relative macro ranking, not an entry signal.</p></div></section>
+<section id="events" class="view hidden"><div class="grid2">
+<div class="panel"><h2>Add economic event / evidence</h2><form id="eventForm">
+<label>Currency</label><select id="evCurrency"><option>USD</option><option>EUR</option><option>GBP</option><option>CHF</option><option>JPY</option><option>CAD</option><option>AUD</option><option>NZD</option></select>
+<label>Event / catalyst</label><input id="evTitle" required placeholder="e.g. CPI, NFP, central-bank guidance">
+<label>Release date</label><input id="evDate" type="date">
+<label>Observed result and context</label><textarea id="evDetails" placeholder="Actual vs consensus, previous revision, trend and policy implications"></textarea>
+<label>Source URL</label><input id="evSource" type="url" placeholder="https://...">
+<label>Impact on pillar</label><select id="evPillar"><option value="fundamentals">Economic fundamentals</option><option value="central">Central-bank policy</option><option value="yields">Interest rates and yields</option><option value="inflation">Inflation and employment</option><option value="risk">Geopolitics and risk</option></select>
+<label>Suggested score adjustment (-5 to +5)</label><input id="evImpact" type="number" min="-5" max="5" step=".1" value="0">
+<button class="primary" type="submit">Save evidence record</button></form></div>
+<div class="panel"><h2>Evidence register</h2><div id="eventList" class="small">No evidence records yet.</div><div class="actions"><button id="exportEvents">Export evidence CSV</button><button id="clearEvents">Clear evidence</button></div></div>
+</div></section>
+<section id="method" class="view hidden"><div class="panel"><h2>Institutional scoring framework</h2><div class="grid2">
+<div><h3>Weighted pillars</h3><table><tbody><tr><td>Economic fundamentals</td><td>30%</td></tr><tr><td>Central-bank policy</td><td>25%</td></tr><tr><td>Interest rates and yields</td><td>20%</td></tr><tr><td>Inflation and employment momentum</td><td>15%</td></tr><tr><td>Geopolitics and risk sentiment</td><td>10%</td></tr></tbody></table></div>
+<div><h3>Score interpretation</h3><table><tbody><tr><td>+3 to +5</td><td class="bull">Strong bullish</td></tr><tr><td>+1 to +2.99</td><td class="bull">Bullish</td></tr><tr><td>-0.99 to +0.99</td><td class="neutral">Neutral</td></tr><tr><td>-1 to -2.99</td><td class="bear">Bearish</td></tr><tr><td>-3 to -5</td><td class="bear">Strong bearish</td></tr></tbody></table></div></div>
+<div class="notice">Interpretation rules: CPI surprises must be assessed against trend, target, expectations, wages and central-bank reaction. Higher inflation is not automatically bullish. Consider revisions, real yields, growth quality, fiscal risks and positioning. Risk sentiment can affect safe havens differently from high-beta currencies.</div>
+<h3>Time horizons</h3><p>Strategic macro view: 1–3 months. Tactical view: daily to weekly. Intraday execution requires separate price-action, liquidity and risk-management confirmation.</p>
+<h3>Data source plan</h3><p>Use official statistical agencies and central banks, FRED where licensed and suitable, ECB data services, and verified market-yield sources. Every observation should carry source, release timestamp, actual, consensus, prior/revision and analyst interpretation. Do not scrape or redistribute licensed calendar data without permission.</p>
+</div></section>
+<footer class="small" style="padding:18px 4px">MARCO IQ • Version 2.0 • Scores are analytical inputs, not financial advice. Verify source data and manage risk.</footer>
+</main>
+<script>
+const codes=['USD','EUR','GBP','CHF','JPY','CAD','AUD','NZD'];
+const weights={fundamentals:.30,central:.25,yields:.20,inflation:.15,risk:.10};
+const pairs=[];for(let i=0;i<codes.length;i++)for(let j=0;j<codes.length;j++)if(i!==j)pairs.push(codes[i]+codes[j]);
+const blank=()=>Object.fromEntries(codes.map(c=>[c,{fundamentals:0,central:0,yields:0,inflation:0,risk:0,previous:0,updatedAt:null,notes:''}]));
+let scores=JSON.parse(localStorage.getItem('marcoScores')||'null')||blank();
+let events=JSON.parse(localStorage.getItem('marcoEvents')||'[]');
+const $=id=>document.getElementById(id);
+const clamp=n=>Math.max(-5,Math.min(5,Number(n)||0));
+const score=c=>Object.keys(weights).reduce((s,k)=>s+clamp(scores[c][k])*weights[k],0);
+const stance=s=>s>=3?'Strong bullish':s>=1?'Bullish':s<=-3?'Strong bearish':s<=-1?'Bearish':'Neutral';
+const cls=s=>s>=1?'bull':s<=-1?'bear':'neutral';
+const fmt=s=>(s>0?'+':'')+s.toFixed(2);
+function render(){
+ const ranked=codes.map(c=>({c,s:score(c)})).sort((a,b)=>b.s-a.s);
+ $('strongest').textContent=ranked[0].c;$('strongestScore').textContent=fmt(ranked[0].s);
+ $('weakest').textContent=ranked[7].c;$('weakestScore').textContent=fmt(ranked[7].s);
+ const pr=pairs.map(p=>({p,s:score(p.slice(0,3))-score(p.slice(3))})).sort((a,b)=>b.s-a.s);
+ $('bestPair').textContent=pr[0].p;$('bestPairScore').textContent=fmt(pr[0].s);
+ $('worstPair').textContent=pr[27].p;$('worstPairScore').textContent=fmt(pr[27].s);
+ $('overviewCurrencies').innerHTML=ranked.map(x=>`<tr><td><b>${x.c}</b></td><td class="score ${cls(x.s)}">${fmt(x.s)}</td><td>${stance(x.s)}</td></tr>`).join('');
+ $('overviewPairs').innerHTML=[...pr.slice(0,5),...pr.slice(-5).reverse()].map(x=>`<tr><td><b>${x.p}</b></td><td class="score ${cls(x.s)}">${fmt(x.s)}</td><td>${stance(x.s)}</td></tr>`).join('');
+ $('currencyRows').innerHTML=codes.map(c=>`<tr><td><b>${c}</b></td>${Object.keys(weights).map(k=>`<td><input aria-label="${c} ${k}" data-c="${c}" data-k="${k}" type="number" min="-5" max="5" step=".1" value="${scores[c][k]}" style="width:76px"></td>`).join('')}<td class="score ${cls(score(c))}">${fmt(score(c))}</td><td>${stance(score(c))}</td></tr>`).join('');
+ renderPairs();renderEvents();
+}
+function renderPairs(){
+ let q=$('pairSearch').value.toUpperCase(),f=$('pairFilter').value;
+ let arr=pairs.map(p=>({p,b:score(p.slice(0,3)),q:score(p.slice(3)),s:score(p.slice(0,3))-score(p.slice(3))})).filter(x=>(x.p.includes(q))&&(f==='all'||(f==='bull'?x.s>=1:f==='bear'?x.s<=-1:Math.abs(x.s)<1))).sort((a,b)=>b.s-a.s);
+ $('pairRows').innerHTML=arr.map(x=>`<tr><td><b>${x.p}</b></td><td>${fmt(x.b)}</td><td>${fmt(x.q)}</td><td class="score ${cls(x.s)}">${fmt(x.s)}</td><td>${stance(x.s)}</td><td>${$('pairHorizon').value}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">No matching pairs</td></tr>';
+}
+function renderEvents(){
+ $('eventList').innerHTML=events.length?events.slice().reverse().map(e=>`<div style="border-bottom:1px solid var(--line);padding:9px 0"><b>${e.currency} • ${escapeHtml(e.title)}</b><div>${e.date||'Date not set'} • ${e.pillar} • impact ${e.impact}</div><div>${escapeHtml(e.details||'No notes')}</div>${e.source?`<a href="${escapeAttr(e.source)}" target="_blank" rel="noopener">Source</a>`:''}</div>`).join(''):'No evidence records yet.';
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function escapeAttr(s){return escapeHtml(s);}
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.view').forEach(x=>x.classList.toggle('hidden',x.id!==b.dataset.tab));}));
+$('currencyRows').addEventListener('change',e=>{let t=e.target;if(t.dataset.c){scores[t.dataset.c][t.dataset.k]=clamp(t.value);render();}});
+$('saveScores').onclick=()=>{codes.forEach(c=>{scores[c].previous=score(c);scores[c].updatedAt=new Date().toISOString()});localStorage.setItem('marcoScores',JSON.stringify(scores));$('updated').textContent='Saved locally • '+new Date().toLocaleString();render();};
+$('resetScores').onclick=()=>{if(confirm('Reset all currency pillars to neutral?')){scores=blank();localStorage.setItem('marcoScores',JSON.stringify(scores));render();}};
+$('pairSearch').oninput=renderPairs;$('pairFilter').onchange=renderPairs;$('pairHorizon').onchange=renderPairs;
+$('eventForm').onsubmit=e=>{e.preventDefault();events.push({currency:$('evCurrency').value,title:$('evTitle').value,date:$('evDate').value,details:$('evDetails').value,source:$('evSource').value,pillar:$('evPillar').value,impact:clamp($('evImpact').value),createdAt:new Date().toISOString()});localStorage.setItem('marcoEvents',JSON.stringify(events));e.target.reset();renderEvents();};
+$('clearEvents').onclick=()=>{if(confirm('Delete all local evidence records?')){events=[];localStorage.setItem('marcoEvents','[]');renderEvents();}};
+function download(name,content,type='text/csv'){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([content],{type}));a.href=u;a.download=name;a.click();URL.revokeObjectURL(u);}
+$('exportScores').onclick=()=>{let rows=[['Currency','Fundamentals','Central bank','Yields','Inflation/jobs','Risk','Weighted score','Stance'],...codes.map(c=>[c,...Object.keys(weights).map(k=>scores[c][k]),score(c),stance(score(c))])];download('marco-iq-currency-scorecard.csv',rows.map(r=>r.join(',')).join('\n'));};
+$('exportEvents').onclick=()=>{let keys=['currency','title','date','details','source','pillar','impact','createdAt'];download('marco-iq-evidence.csv',[keys.join(','),...events.map(e=>keys.map(k=>JSON.stringify(e[k]??'').replaceAll('"','""')).join(','))].join('\n'));};
+render();
+</script></body></html>

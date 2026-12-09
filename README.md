@@ -1,16 +1,15 @@
-## Hi there 👋
+# Marco IQ v2 — rebuilt starter
 
-<!--
-**marco-iq/marco-iq** is a ✨ _special_ ✨ repository because its `README.md` (this file) appears on your GitHub profile.
+## What is included
+- `public/index.html`: responsive static dashboard suitable for Netlify Drop.
+- `engine/`: FastAPI + SQLite starter API for persisted score/evidence records.
+- `DEPLOYMENT.md`: deployment and data-feed guidance.
 
-Here are some ideas to get you started:
+## Important data limitation
+The dashboard initializes all scores at neutral. It does not contain live prices, a live economic calendar, or current macro ratings. The evidence form is a manual research log. Do not treat it as an automated feed.
 
-- 🔭 I’m currently working on ...
-- 🌱 I’m currently learning ...
-- 👯 I’m looking to collaborate on ...
-- 🤔 I’m looking for help with ...
-- 💬 Ask me about ...
-- 📫 How to reach me: ...
-- 😄 Pronouns: ...
-- ⚡ Fun fact: ...
--->
+## Static dashboard
+Upload the contents of `public/` to Netlify Drop, or connect the project repository to Netlify. Browser localStorage keeps edits on the same browser/device only; it is not a shared database.
+
+## API engine
+The backend is a separate service. It provides persistence, but does not fetch official economic releases automatically yet. Configure a production database, authentication, HTTPS, backups, provider-specific adapters, and a scheduler before public deployment.
