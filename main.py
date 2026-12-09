@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from contextlib import contextmanager
 import hmac
@@ -195,7 +195,7 @@ def _yoy_change(rows):
     if len(rows) < 2: return None
     latest = rows[0]
     latest_date = datetime.strptime(latest["observation_date"], "%Y-%m-%d").date()
-    target = latest_date.replace(year=latest_date.year - 1)
+    target = latest_date - timedelta(days=365)
     prior = None
     for row in rows[1:]:
         row_date = datetime.strptime(row["observation_date"], "%Y-%m-%d").date()
