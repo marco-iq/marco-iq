@@ -381,59 +381,74 @@ def worldbank_catalog():
     }
 
 @app.post("/data/ingest/worldbank", dependencies=[Depends(require_admin)])
-def ingest_worldbank(start_year: int = 2015):
-    """Import annual international macro baseline data from the public World Bank API."""
+def ingest_worldbank(start_year: int = 2015, currency: str | None = None):
+    """Import annual international macro baseline data, one economy per request when requested."""
     if start_year < 1960 or start_year > datetime.now(timezone.utc).year:
         raise HTTPException(400, "start_year must be between 1960 and the current year")
     end_year = datetime.now(timezone.utc).year
+    selected = WORLD_BANK_COUNTRIES
+    if currency:
+        currency = currency.upper()
+        if currency not in WORLD_BANK_COUNTRIES:
+            raise HTTPException(400, "Unsupported currency. Choose EUR, GBP, CHF, JPY, CAD, AUD or NZD.")
+        selected = {currency: WORLD_BANK_COUNTRIES[currency]}
+
     saved = 0
     fetched_at = datetime.now(timezone.utc).isoformat()
     results = []
+    indicator_by_id = {series_id: (key, label) for key, (series_id, label) in WORLD_BANK_INDICATORS.items()}
+    indicator_path = ";".join(item[0] for item in WORLD_BANK_INDICATORS.values())
     try:
-        with httpx.Client(timeout=35, headers={"User-Agent": "MarcoIQ/1.0"}) as client:
-            for currency, (country_code, country_name) in WORLD_BANK_COUNTRIES.items():
-                for indicator, (series_id, label) in WORLD_BANK_INDICATORS.items():
-                    url = f"https://api.worldbank.org/v2/country/{country_code}/indicator/{series_id}"
-                    response = client.get(url, params={
-                        "format": "json", "date": f"{start_year}:{end_year}", "per_page": 1000
-                    })
-                    response.raise_for_status()
-                    payload = response.json()
-                    if not isinstance(payload, list) or len(payload) < 2 or not isinstance(payload[1], list):
-                        results.append({"currency": currency, "indicator": indicator, "saved": 0, "status": "no_data"})
-                        continue
-                    count = 0
-                    with db() as conn:
-                        for obs in payload[1]:
-                            raw = obs.get("value")
-                            year = obs.get("date")
-                            if raw is None or not year:
-                                continue
-                            try:
-                                value = float(raw)
-                                observation_date = f"{int(year):04d}-01-01"
-                            except (TypeError, ValueError):
-                                continue
-                            conn.execute(text("""INSERT INTO macro_observations
-                                (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
-                                VALUES(:currency,:indicator,:date,:value,:units,:frequency,:source,:url,:fetched)
-                                ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
-                                value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""), {
-                                "currency": currency, "indicator": indicator, "date": observation_date,
-                                "value": value, "units": label, "frequency": "Annual",
-                                "source": "World Bank WDI", "url": url, "fetched": fetched_at
-                            })
-                            count += 1
-                    saved += count
-                    results.append({"currency": currency, "economy": country_name,
-                                    "indicator": indicator, "saved": count, "status": "ok" if count else "no_data"})
+        with httpx.Client(timeout=httpx.Timeout(45.0, connect=15.0), headers={"User-Agent": "MarcoIQ/1.0"}) as client:
+            for cur, (country_code, country_name) in selected.items():
+                url = f"https://api.worldbank.org/v2/country/{country_code}/indicator/{indicator_path}"
+                response = client.get(url, params={
+                    "format": "json", "date": f"{start_year}:{end_year}", "per_page": 1000
+                })
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, list) or len(payload) < 2 or not isinstance(payload[1], list):
+                    results.append({"currency": cur, "economy": country_name, "saved": 0, "status": "no_data"})
+                    continue
+                counts = {key: 0 for key in WORLD_BANK_INDICATORS}
+                with db() as conn:
+                    for obs in payload[1]:
+                        raw = obs.get("value")
+                        year = obs.get("date")
+                        series_id = (obs.get("indicator") or {}).get("id")
+                        mapped = indicator_by_id.get(series_id)
+                        if raw is None or not year or mapped is None:
+                            continue
+                        indicator, label = mapped
+                        try:
+                            value = float(raw)
+                            observation_date = f"{int(year):04d}-01-01"
+                        except (TypeError, ValueError):
+                            continue
+                        conn.execute(text("""INSERT INTO macro_observations
+                            (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
+                            VALUES(:currency,:indicator,:date,:value,:units,:frequency,:source,:url,:fetched)
+                            ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
+                            value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""), {
+                            "currency": cur, "indicator": indicator, "date": observation_date,
+                            "value": value, "units": label, "frequency": "Annual",
+                            "source": "World Bank WDI", "url": url, "fetched": fetched_at
+                        })
+                        counts[indicator] += 1
+                currency_saved = sum(counts.values())
+                saved += currency_saved
+                results.append({"currency": cur, "economy": country_name, "saved": currency_saved,
+                                "indicators": counts, "status": "ok" if currency_saved else "no_data"})
     except httpx.HTTPStatusError as exc:
         raise HTTPException(502, "World Bank rejected a data request: " + str(exc.response.status_code))
-    except (httpx.HTTPError, ValueError) as exc:
+    except httpx.HTTPError as exc:
         raise HTTPException(502, "World Bank data request failed: " + str(exc))
+    except ValueError as exc:
+        raise HTTPException(502, "World Bank returned an invalid response: " + str(exc))
     return {"provider": "World Bank WDI", "saved_or_updated": saved,
             "start_year": start_year, "end_year": end_year, "results": results,
-            "warning": "Annual observations are delayed and should be combined with timely national releases before making trading decisions."}
+            "warning": "Annual observations are delayed and should be combined with timely national releases before making trading decisions.",
+            "tip": "Use the currency query parameter to import one economy per request if a full import times out."}
 
 @app.post("/data/analyze/worldbank", dependencies=[Depends(require_admin)])
 def analyze_worldbank():
