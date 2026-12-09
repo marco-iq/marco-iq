@@ -50,3 +50,9 @@ The backend now includes a first read-only macro data ingestion provider for USD
 5. Read stored observations from `GET /data/observations`, optionally filtered by `currency` and `indicator`.
 
 FRED ingestion stores source, units, frequency, observation date and fetch timestamp. It does not yet automatically alter currency scores; analyst interpretation and score-change audit remain separate until the next development phase. FRED API access is subject to its terms and rate limits.
+
+## Phase 3: Provisional USD fundamentals scoring
+
+The protected `POST /data/analyze/fred` endpoint calculates a provisional USD fundamentals pillar score from stored FRED observations for payrolls, unemployment, real GDP, retail sales and industrial production. It compares growth rates and labour-market direction using transparent threshold rules, updates the USD fundamentals pillar, preserves the other pillars, and records the previous total score and explanation.
+
+Call it from `/docs` using the `X-Admin-Key` header. It has no request body. Run `POST /data/ingest/fred` first. This is an initial rules-based component, not a full macro model: CPI, Fed policy, yields, market expectations, risk and all non-USD currencies are not yet scored automatically. Review the returned signals and explanation before relying on the score.
