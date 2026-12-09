@@ -129,7 +129,7 @@ def get_observations(currency: str | None = None, indicator: str | None = None, 
     return {"observations": [dict(r) for r in rows], "count": len(rows)}
 
 @app.post("/data/ingest/fred", dependencies=[Depends(require_admin)])
-def ingest_fred(series_ids: list[str] = Field(default_factory=list), start_date: str = "2015-01-01"):
+def ingest_fred(series_ids: list[str] | None = None, start_date: str = "2015-01-01"):
     api_key = os.getenv("FRED_API_KEY", "").strip()
     if not api_key:
         raise HTTPException(503, "FRED_API_KEY is not configured on the backend")
@@ -176,7 +176,7 @@ def ingest_fred(series_ids: list[str] = Field(default_factory=list), start_date:
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "Marco IQ Engine", "database": engine.dialect.name, "live_data_connected": bool(os.getenv("FRED_API_KEY"))}
+    return {"status": "ok", "service": "Marco IQ Engine", "database": engine.dialect.name, "live_data_connected": False, "fred_provider_configured": bool(os.getenv("FRED_API_KEY"))}
 
 @app.get("/scores")
 def get_scores():
