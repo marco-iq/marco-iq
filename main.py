@@ -5,6 +5,8 @@ import hmac
 import json
 import os
 
+import httpx
+
 from fastapi import FastAPI, HTTPException, Header, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -47,6 +49,11 @@ def init():
                 id INTEGER PRIMARY KEY AUTOINCREMENT, currency TEXT NOT NULL, title TEXT NOT NULL,
                 event_date TEXT, pillar TEXT NOT NULL, impact FLOAT NOT NULL, details TEXT NOT NULL DEFAULT '',
                 source_url TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"""))
+        conn.execute(text("""CREATE TABLE IF NOT EXISTS macro_observations (
+            currency TEXT NOT NULL, indicator TEXT NOT NULL, observation_date TEXT NOT NULL,
+            value FLOAT NOT NULL, units TEXT NOT NULL DEFAULT '', frequency TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL, source_url TEXT NOT NULL DEFAULT '', fetched_at TEXT NOT NULL,
+            PRIMARY KEY(currency, indicator, observation_date, source))"""))
         now = datetime.now(timezone.utc).isoformat()
         for cur in CURRENCIES:
             conn.execute(text("INSERT INTO scores(currency,pillars,updated_at) VALUES(:currency,:pillars,:updated_at) ON CONFLICT(currency) DO NOTHING"),
@@ -84,9 +91,92 @@ class EvidenceInput(BaseModel):
     details: str = ""
     source_url: str = ""
 
+
+# First supported provider: FRED. API key is configured as a server-side secret.
+FRED_SERIES = {
+    "CPIAUCSL": ("USD", "consumer_price_index", "Index 1982-1984=100", "Monthly"),
+    "CPILFESL": ("USD", "core_cpi", "Index 1982-1984=100", "Monthly"),
+    "UNRATE": ("USD", "unemployment_rate", "Percent", "Monthly"),
+    "PAYEMS": ("USD", "nonfarm_payrolls", "Thousands of persons", "Monthly"),
+    "AWHMAN": ("USD", "average_hourly_earnings", "USD per hour", "Monthly"),
+    "GDPC1": ("USD", "real_gdp", "Billions of chained 2017 dollars", "Quarterly"),
+    "RSAFS": ("USD", "retail_sales", "Millions of USD", "Monthly"),
+    "INDPRO": ("USD", "industrial_production", "Index 2017=100", "Monthly"),
+    "FEDFUNDS": ("USD", "federal_funds_rate", "Percent", "Monthly"),
+}
+
+@app.get("/data/catalog")
+def data_catalog():
+    return {"provider": "Federal Reserve Economic Data (FRED)",
+            "configured": bool(os.getenv("FRED_API_KEY")),
+            "series": [{"series_id": k, "currency": v[0], "indicator": v[1],
+                        "units": v[2], "frequency": v[3]} for k, v in FRED_SERIES.items()]}
+
+@app.get("/data/observations")
+def get_observations(currency: str | None = None, indicator: str | None = None, limit: int = 250):
+    limit = max(1, min(1000, limit))
+    clauses, params = [], {"limit": limit}
+    if currency:
+        clauses.append("currency=:currency")
+        params["currency"] = currency.upper()
+    if indicator:
+        clauses.append("indicator=:indicator")
+        params["indicator"] = indicator
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    with db() as conn:
+        rows = conn.execute(text("SELECT * FROM macro_observations" + where +
+                                 " ORDER BY observation_date DESC LIMIT :limit"), params).mappings().all()
+    return {"observations": [dict(r) for r in rows], "count": len(rows)}
+
+@app.post("/data/ingest/fred", dependencies=[Depends(require_admin)])
+def ingest_fred(series_ids: list[str] = Field(default_factory=list), start_date: str = "2015-01-01"):
+    api_key = os.getenv("FRED_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(503, "FRED_API_KEY is not configured on the backend")
+    requested = list(dict.fromkeys(series_ids or list(FRED_SERIES)))
+    unknown = [sid for sid in requested if sid not in FRED_SERIES]
+    if unknown:
+        raise HTTPException(400, "Unsupported FRED series: " + ", ".join(unknown))
+    if len(start_date) != 10:
+        raise HTTPException(400, "start_date must use YYYY-MM-DD")
+    saved = 0
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    try:
+        with httpx.Client(timeout=25) as client:
+            for sid in requested:
+                response = client.get("https://api.stlouisfed.org/fred/series/observations", params={
+                    "series_id": sid, "api_key": api_key, "file_type": "json",
+                    "observation_start": start_date, "sort_order": "asc"})
+                response.raise_for_status()
+                payload = response.json()
+                currency, indicator, units, frequency = FRED_SERIES[sid]
+                with db() as conn:
+                    for obs in payload.get("observations", []):
+                        raw = obs.get("value")
+                        if raw in (None, "", "."):
+                            continue
+                        try:
+                            value = float(raw)
+                        except (TypeError, ValueError):
+                            continue
+                        conn.execute(text("""INSERT INTO macro_observations
+                            (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
+                            VALUES(:currency,:indicator,:date,:value,:units,:frequency,:source,:url,:fetched)
+                            ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
+                            value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""), {
+                            "currency": currency, "indicator": indicator, "date": obs["date"],
+                            "value": value, "units": units, "frequency": frequency, "source": "FRED",
+                            "url": "https://fred.stlouisfed.org/series/" + sid, "fetched": fetched_at})
+                        saved += 1
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, "FRED rejected the request: " + str(exc.response.status_code))
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "FRED data request failed: " + str(exc))
+    return {"saved_or_updated": saved, "series": requested, "provider": "FRED", "fetched_at": fetched_at}
+
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "Marco IQ Engine", "database": engine.dialect.name, "live_data_connected": False}
+    return {"status": "ok", "service": "Marco IQ Engine", "database": engine.dialect.name, "live_data_connected": bool(os.getenv("FRED_API_KEY"))}
 
 @app.get("/scores")
 def get_scores():
