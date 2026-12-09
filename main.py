@@ -344,3 +344,158 @@ def pairs():
                 result.append({"pair": base + quote, "base_score": vals[base], "quote_score": vals[quote],
                                "relative_score": s, "outlook": stance(s)})
     return {"pairs": result}
+
+
+# International baseline data: World Bank World Development Indicators.
+# These are annual structural indicators, not high-frequency release data.
+WORLD_BANK_COUNTRIES = {
+    "EUR": ("EUU", "Euro area"),
+    "GBP": ("GBR", "United Kingdom"),
+    "CHF": ("CHE", "Switzerland"),
+    "JPY": ("JPN", "Japan"),
+    "CAD": ("CAN", "Canada"),
+    "AUD": ("AUS", "Australia"),
+    "NZD": ("NZL", "New Zealand"),
+}
+WORLD_BANK_INDICATORS = {
+    "gdp_growth": ("NY.GDP.MKTP.KD.ZG", "GDP growth (annual %)"),
+    "inflation": ("FP.CPI.TOTL.ZG", "Consumer price inflation (annual %)"),
+    "unemployment_rate": ("SL.UEM.TOTL.ZS", "Unemployment (% of labour force)"),
+}
+
+@app.get("/data/worldbank/catalog")
+def worldbank_catalog():
+    return {
+        "provider": "World Bank World Development Indicators",
+        "authentication_required": False,
+        "frequency": "Annual",
+        "currencies": [
+            {"currency": cur, "economy_code": code, "economy": name}
+            for cur, (code, name) in WORLD_BANK_COUNTRIES.items()
+        ],
+        "indicators": [
+            {"indicator": key, "series_id": value[0], "description": value[1]}
+            for key, value in WORLD_BANK_INDICATORS.items()
+        ],
+        "limitations": "Annual data is delayed and is a structural baseline, not a substitute for monthly or quarterly national releases."
+    }
+
+@app.post("/data/ingest/worldbank", dependencies=[Depends(require_admin)])
+def ingest_worldbank(start_year: int = 2015):
+    """Import annual international macro baseline data from the public World Bank API."""
+    if start_year < 1960 or start_year > datetime.now(timezone.utc).year:
+        raise HTTPException(400, "start_year must be between 1960 and the current year")
+    end_year = datetime.now(timezone.utc).year
+    saved = 0
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    results = []
+    try:
+        with httpx.Client(timeout=35, headers={"User-Agent": "MarcoIQ/1.0"}) as client:
+            for currency, (country_code, country_name) in WORLD_BANK_COUNTRIES.items():
+                for indicator, (series_id, label) in WORLD_BANK_INDICATORS.items():
+                    url = f"https://api.worldbank.org/v2/country/{country_code}/indicator/{series_id}"
+                    response = client.get(url, params={
+                        "format": "json", "date": f"{start_year}:{end_year}", "per_page": 1000
+                    })
+                    response.raise_for_status()
+                    payload = response.json()
+                    if not isinstance(payload, list) or len(payload) < 2 or not isinstance(payload[1], list):
+                        results.append({"currency": currency, "indicator": indicator, "saved": 0, "status": "no_data"})
+                        continue
+                    count = 0
+                    with db() as conn:
+                        for obs in payload[1]:
+                            raw = obs.get("value")
+                            year = obs.get("date")
+                            if raw is None or not year:
+                                continue
+                            try:
+                                value = float(raw)
+                                observation_date = f"{int(year):04d}-01-01"
+                            except (TypeError, ValueError):
+                                continue
+                            conn.execute(text("""INSERT INTO macro_observations
+                                (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
+                                VALUES(:currency,:indicator,:date,:value,:units,:frequency,:source,:url,:fetched)
+                                ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
+                                value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""), {
+                                "currency": currency, "indicator": indicator, "date": observation_date,
+                                "value": value, "units": label, "frequency": "Annual",
+                                "source": "World Bank WDI", "url": url, "fetched": fetched_at
+                            })
+                            count += 1
+                    saved += count
+                    results.append({"currency": currency, "economy": country_name,
+                                    "indicator": indicator, "saved": count, "status": "ok" if count else "no_data"})
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, "World Bank rejected a data request: " + str(exc.response.status_code))
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "World Bank data request failed: " + str(exc))
+    return {"provider": "World Bank WDI", "saved_or_updated": saved,
+            "start_year": start_year, "end_year": end_year, "results": results,
+            "warning": "Annual observations are delayed and should be combined with timely national releases before making trading decisions."}
+
+@app.post("/data/analyze/worldbank", dependencies=[Depends(require_admin)])
+def analyze_worldbank():
+    """Update provisional non-USD fundamentals scores using annual World Bank data."""
+    updated = []
+    with db() as conn:
+        for currency, (country_code, country_name) in WORLD_BANK_COUNTRIES.items():
+            rows = {}
+            for indicator in ("gdp_growth", "inflation", "unemployment_rate"):
+                rows[indicator] = conn.execute(text("""SELECT observation_date,value FROM macro_observations
+                    WHERE currency=:currency AND indicator=:indicator AND source='World Bank WDI'
+                    ORDER BY observation_date DESC LIMIT 5"""),
+                    {"currency": currency, "indicator": indicator}).mappings().all()
+
+            signals = {}
+            details = []
+            if rows["gdp_growth"]:
+                latest_gdp = float(rows["gdp_growth"][0]["value"])
+                signals["gdp_growth"] = _growth_signal(latest_gdp)
+                details.append(f"GDP growth was {latest_gdp:.2f}% in {rows['gdp_growth'][0]['observation_date'][:4]}; signal {signals['gdp_growth']:+.1f}.")
+            if len(rows["unemployment_rate"]) >= 2:
+                latest_u = float(rows["unemployment_rate"][0]["value"])
+                prior_u = float(rows["unemployment_rate"][1]["value"])
+                delta_u = latest_u - prior_u
+                signal_u = 2.0 if delta_u <= -0.5 else 1.0 if delta_u <= -0.2 else -2.0 if delta_u >= 0.5 else -1.0 if delta_u >= 0.2 else 0.0
+                signals["unemployment_rate"] = signal_u
+                details.append(f"Unemployment was {latest_u:.2f}% versus {prior_u:.2f}% in the previous available observation; signal {signal_u:+.1f}.")
+
+            inflation_rows = rows["inflation"]
+            inflation_latest = None
+            if inflation_rows:
+                inflation_latest = {
+                    "year": inflation_rows[0]["observation_date"][:4],
+                    "rate": round(float(inflation_rows[0]["value"]), 3)
+                }
+                details.append(f"Annual CPI inflation was {inflation_latest['rate']:.2f}% in {inflation_latest['year']}; displayed for context but not scored until country-specific inflation targets and policy context are integrated.")
+
+            if not signals:
+                updated.append({"currency": currency, "economy": country_name,
+                                "status": "insufficient_data", "signals": {}})
+                continue
+
+            fundamentals = round(sum(signals.values()) / len(signals), 2)
+            score_row = conn.execute(text("SELECT pillars FROM scores WHERE currency=:currency"),
+                                      {"currency": currency}).mappings().first()
+            pillars = json.loads(score_row["pillars"]) if score_row else {k: 0 for k in PILLARS}
+            previous = weighted(pillars)
+            pillars["fundamentals"] = fundamentals
+            explanation = ("Provisional World Bank annual fundamentals baseline. " +
+                "Only annual GDP growth and the change in unemployment are scored. Inflation is shown but not scored; central-bank policy, yields, monthly releases, revisions and market expectations are not yet integrated. " +
+                "Signals: " + " ".join(details))
+            now = datetime.now(timezone.utc).isoformat()
+            conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+                updated_at=:updated,explanation=:explanation WHERE currency=:currency"""),
+                {"pillars": json.dumps(pillars), "previous": previous, "updated": now,
+                 "explanation": explanation, "currency": currency})
+            updated.append({
+                "currency": currency, "economy": country_name, "status": "updated",
+                "fundamentals_score": fundamentals, "previous_total_score": previous,
+                "new_total_score": weighted(pillars), "stance": stance(weighted(pillars)),
+                "signals": signals, "inflation_context": inflation_latest,
+                "explanation": explanation
+            })
+    return {"provider": "World Bank WDI", "currencies": updated,
+            "warning": "These are provisional annual fundamentals baselines, not complete macro scores or trading signals."}
