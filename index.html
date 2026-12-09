@@ -36,7 +36,7 @@ textarea{width:100%;min-height:76px}
 @media(max-width:460px){.metric strong{font-size:20px}.wrap{padding-left:10px;padding-right:10px}th,td{padding:8px 6px}}
 </style></head>
 <body>
-<header><div><div class="brand">MARCO <span>IQ</span></div><div class="sub">INSTITUTIONAL MACRO INTELLIGENCE • FX STRATEGY</div></div><div><div class="sub" id="updated">Local workspace • Backend not configured</div><div class="controls" style="margin:8px 0 0"><input id="apiBase" aria-label="Backend API URL" placeholder="Backend API URL (https://...)" style="min-width:230px"><button id="connectApi" type="button">Connect backend</button></div></div></header>
+<header><div><div class="brand">MARCO <span>IQ</span></div><div class="sub">INSTITUTIONAL MACRO INTELLIGENCE • FX STRATEGY</div></div><div><div class="sub" id="updated">Local workspace • Backend not configured</div><div class="controls" style="margin:8px 0 0"><input id="apiBase" aria-label="Backend API URL" placeholder="Backend API URL (https://...)" style="min-width:230px"><input id="adminKey" type="password" aria-label="Backend admin key" placeholder="Backend admin key" style="min-width:180px"><button id="connectApi" type="button">Connect backend</button></div></div></header>
 <main class="wrap">
 <div class="top">
  <div class="metric"><small>Strongest currency</small><strong id="strongest">—</strong><span class="small" id="strongestScore">Awaiting scores</span></div>
@@ -80,7 +80,7 @@ textarea{width:100%;min-height:76px}
 const codes=['USD','EUR','GBP','CHF','JPY','CAD','AUD','NZD'];
 let API_BASE=(localStorage.getItem('marcoApiBase')||'').replace(/\\/$/,'');
 const apiUrl=path=>API_BASE+path;
-async function api(path,options={}){if(!API_BASE)throw new Error('Backend URL is not configured');const response=await fetch(apiUrl(path),{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});if(!response.ok)throw new Error((await response.text())||('HTTP '+response.status));return response.status===204?null:response.json();}
+async function api(path,options={}){if(!API_BASE)throw new Error('Backend URL is not configured');const key=sessionStorage.getItem('marcoAdminKey')||'';const response=await fetch(apiUrl(path),{...options,headers:{'Content-Type':'application/json',...(key?{'X-Admin-Key':key}:{}),...(options.headers||{})}});if(!response.ok)throw new Error((await response.text())||('HTTP '+response.status));return response.status===204?null:response.json();}
 function setStatus(message){$('updated').textContent=message;}
 function setApiInput(){if($('apiBase'))$('apiBase').value=API_BASE;}
 
@@ -131,7 +131,7 @@ $('clearEvents').onclick=()=>{if(confirm('Delete all local evidence records?')){
 function download(name,content,type='text/csv'){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([content],{type}));a.href=u;a.download=name;a.click();URL.revokeObjectURL(u);}
 $('exportScores').onclick=()=>{let rows=[['Currency','Fundamentals','Central bank','Yields','Inflation/jobs','Risk','Weighted score','Stance'],...codes.map(c=>[c,...Object.keys(weights).map(k=>scores[c][k]),score(c),stance(score(c))])];download('marco-iq-currency-scorecard.csv',rows.map(r=>r.join(',')).join('\n'));};
 $('exportEvents').onclick=()=>{let keys=['currency','title','date','details','source','pillar','impact','createdAt'];download('marco-iq-evidence.csv',[keys.join(','),...events.map(e=>keys.map(k=>JSON.stringify(e[k]??'').replaceAll('"','""')).join(','))].join('\n'));};
-$('connectApi').onclick=async()=>{const candidate=$('apiBase').value.trim().replace(/\\/$/,'');if(candidate&&!/^https?:\\/\\//i.test(candidate)){alert('Enter a full backend URL beginning with https://');return;}API_BASE=candidate;localStorage.setItem('marcoApiBase',API_BASE);if(API_BASE){const ok=await loadFromBackend();if(!ok)alert('Could not connect. Check the backend URL, deployment status and CORS settings.');}else{setStatus('Local workspace • Backend disconnected');}};
+$('connectApi').onclick=async()=>{const candidate=$('apiBase').value.trim().replace(/\\/$/,'');if(candidate&&!/^https?:\\/\\//i.test(candidate)){alert('Enter a full backend URL beginning with https://');return;}API_BASE=candidate;localStorage.setItem('marcoApiBase',API_BASE);sessionStorage.setItem('marcoAdminKey',$('adminKey').value.trim());if(API_BASE){const ok=await loadFromBackend();if(!ok)alert('Could not connect. Check the backend URL, deployment status and CORS settings.');}else{setStatus('Local workspace • Backend disconnected');}};
 setApiInput();
 render();
 if(API_BASE)loadFromBackend();
