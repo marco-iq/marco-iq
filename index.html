@@ -36,7 +36,7 @@ textarea{width:100%;min-height:76px}
 @media(max-width:460px){.metric strong{font-size:20px}.wrap{padding-left:10px;padding-right:10px}th,td{padding:8px 6px}}
 </style></head>
 <body>
-<header><div><div class="brand">MARCO <span>IQ</span></div><div class="sub">INSTITUTIONAL MACRO INTELLIGENCE • FX STRATEGY</div></div><div class="sub" id="updated">Local workspace • No live feed connected</div></header>
+<header><div><div class="brand">MARCO <span>IQ</span></div><div class="sub">INSTITUTIONAL MACRO INTELLIGENCE • FX STRATEGY</div></div><div><div class="sub" id="updated">Local workspace • Backend not configured</div><div class="controls" style="margin:8px 0 0"><input id="apiBase" aria-label="Backend API URL" placeholder="Backend API URL (https://...)" style="min-width:230px"><button id="connectApi" type="button">Connect backend</button></div></div></header>
 <main class="wrap">
 <div class="top">
  <div class="metric"><small>Strongest currency</small><strong id="strongest">—</strong><span class="small" id="strongestScore">Awaiting scores</span></div>
@@ -78,11 +78,21 @@ textarea{width:100%;min-height:76px}
 </main>
 <script>
 const codes=['USD','EUR','GBP','CHF','JPY','CAD','AUD','NZD'];
+let API_BASE=(localStorage.getItem('marcoApiBase')||'').replace(/\\/$/,'');
+const apiUrl=path=>API_BASE+path;
+async function api(path,options={}){if(!API_BASE)throw new Error('Backend URL is not configured');const response=await fetch(apiUrl(path),{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});if(!response.ok)throw new Error((await response.text())||('HTTP '+response.status));return response.status===204?null:response.json();}
+function setStatus(message){$('updated').textContent=message;}
+function setApiInput(){if($('apiBase'))$('apiBase').value=API_BASE;}
+
 const weights={fundamentals:.30,central:.25,yields:.20,inflation:.15,risk:.10};
 const pairs=[];for(let i=0;i<codes.length;i++)for(let j=0;j<codes.length;j++)if(i!==j)pairs.push(codes[i]+codes[j]);
 const blank=()=>Object.fromEntries(codes.map(c=>[c,{fundamentals:0,central:0,yields:0,inflation:0,risk:0,previous:0,updatedAt:null,notes:''}]));
 let scores=JSON.parse(localStorage.getItem('marcoScores')||'null')||blank();
 let events=JSON.parse(localStorage.getItem('marcoEvents')||'[]');
+function normalizeApiScores(rows){const next=blank();(rows||[]).forEach(row=>{if(next[row.currency])next[row.currency]={...next[row.currency],...(row.pillars||{}),previous:row.previous_score??0,updatedAt:row.updated_at||null,notes:row.explanation||''};});return next;}
+function normalizeApiEvents(rows){return (rows||[]).map(e=>({currency:e.currency,title:e.title,date:e.event_date||'',details:e.details||'',source:e.source_url||'',pillar:e.pillar,impact:e.impact,createdAt:e.created_at||''}));}
+async function loadFromBackend(){try{const [scoreData,eventData]=await Promise.all([api('/scores'),api('/evidence')]);scores=normalizeApiScores(scoreData.scores);events=normalizeApiEvents(eventData.evidence);localStorage.setItem('marcoScores',JSON.stringify(scores));localStorage.setItem('marcoEvents',JSON.stringify(events));render();setStatus('Backend connected • '+new Date().toLocaleString());return true;}catch(err){setStatus('Backend unavailable • Local workspace active');console.warn('Marco IQ backend:',err.message);return false;}}
+
 const $=id=>document.getElementById(id);
 const clamp=n=>Math.max(-5,Math.min(5,Number(n)||0));
 const score=c=>Object.keys(weights).reduce((s,k)=>s+clamp(scores[c][k])*weights[k],0);
@@ -113,13 +123,16 @@ function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':
 function escapeAttr(s){return escapeHtml(s);}
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.view').forEach(x=>x.classList.toggle('hidden',x.id!==b.dataset.tab));}));
 $('currencyRows').addEventListener('change',e=>{let t=e.target;if(t.dataset.c){scores[t.dataset.c][t.dataset.k]=clamp(t.value);render();}});
-$('saveScores').onclick=()=>{codes.forEach(c=>{scores[c].previous=score(c);scores[c].updatedAt=new Date().toISOString()});localStorage.setItem('marcoScores',JSON.stringify(scores));$('updated').textContent='Saved locally • '+new Date().toLocaleString();render();};
+$('saveScores').onclick=async()=>{const prior={};codes.forEach(c=>prior[c]=score(c));try{if(API_BASE){for(const c of codes){await api('/scores/'+c,{method:'PUT',body:JSON.stringify({pillars:Object.fromEntries(Object.keys(weights).map(k=>[k,scores[c][k]])),explanation:scores[c].notes||''})});}await loadFromBackend();setStatus('Saved to shared backend • '+new Date().toLocaleString());}else{codes.forEach(c=>{scores[c].previous=prior[c];scores[c].updatedAt=new Date().toISOString()});localStorage.setItem('marcoScores',JSON.stringify(scores));setStatus('Saved locally only • Connect backend for shared data');render();}}catch(err){setStatus('Backend save failed • '+err.message);alert('Could not save to backend: '+err.message);}};
 $('resetScores').onclick=()=>{if(confirm('Reset all currency pillars to neutral?')){scores=blank();localStorage.setItem('marcoScores',JSON.stringify(scores));render();}};
 $('pairSearch').oninput=renderPairs;$('pairFilter').onchange=renderPairs;$('pairHorizon').onchange=renderPairs;
-$('eventForm').onsubmit=e=>{e.preventDefault();events.push({currency:$('evCurrency').value,title:$('evTitle').value,date:$('evDate').value,details:$('evDetails').value,source:$('evSource').value,pillar:$('evPillar').value,impact:clamp($('evImpact').value),createdAt:new Date().toISOString()});localStorage.setItem('marcoEvents',JSON.stringify(events));e.target.reset();renderEvents();};
+$('eventForm').onsubmit=async e=>{e.preventDefault();const item={currency:$('evCurrency').value,title:$('evTitle').value,event_date:$('evDate').value||null,details:$('evDetails').value,source_url:$('evSource').value,pillar:$('evPillar').value,impact:clamp($('evImpact').value)};try{if(API_BASE){await api('/evidence',{method:'POST',body:JSON.stringify(item)});await loadFromBackend();}else{events.push({...item,date:item.event_date,source:item.source_url,createdAt:new Date().toISOString()});localStorage.setItem('marcoEvents',JSON.stringify(events));renderEvents();setStatus('Evidence saved locally only • Connect backend for shared data');}e.target.reset();}catch(err){alert('Could not save evidence: '+err.message);}};
 $('clearEvents').onclick=()=>{if(confirm('Delete all local evidence records?')){events=[];localStorage.setItem('marcoEvents','[]');renderEvents();}};
 function download(name,content,type='text/csv'){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([content],{type}));a.href=u;a.download=name;a.click();URL.revokeObjectURL(u);}
 $('exportScores').onclick=()=>{let rows=[['Currency','Fundamentals','Central bank','Yields','Inflation/jobs','Risk','Weighted score','Stance'],...codes.map(c=>[c,...Object.keys(weights).map(k=>scores[c][k]),score(c),stance(score(c))])];download('marco-iq-currency-scorecard.csv',rows.map(r=>r.join(',')).join('\n'));};
 $('exportEvents').onclick=()=>{let keys=['currency','title','date','details','source','pillar','impact','createdAt'];download('marco-iq-evidence.csv',[keys.join(','),...events.map(e=>keys.map(k=>JSON.stringify(e[k]??'').replaceAll('"','""')).join(','))].join('\n'));};
+$('connectApi').onclick=async()=>{const candidate=$('apiBase').value.trim().replace(/\\/$/,'');if(candidate&&!/^https?:\\/\\//i.test(candidate)){alert('Enter a full backend URL beginning with https://');return;}API_BASE=candidate;localStorage.setItem('marcoApiBase',API_BASE);if(API_BASE){const ok=await loadFromBackend();if(!ok)alert('Could not connect. Check the backend URL, deployment status and CORS settings.');}else{setStatus('Local workspace • Backend disconnected');}};
+setApiInput();
 render();
+if(API_BASE)loadFromBackend();
 </script></body></html>
