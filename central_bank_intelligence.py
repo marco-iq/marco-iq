@@ -158,10 +158,41 @@ def classify_announcement(item):
     elif re.search(r"\b(held (the )?(policy |cash |official cash )?rate|rate held|ocr held|maintained (the )?(policy |cash )?rate)\b", content):
         decision = "hold"
 
-    rate_match = re.search(r"\b(?:to|at|of)\s+(\d{1,2}(?:\.\d{1,3})?)\s*%", source_text, re.I)
-    policy_rate = float(rate_match.group(1)) if rate_match else None
-    vote_match = re.search(r"\b(?:vote(?:d|s| split)?|voting|approved by|supported by)\b[^.\n]{0,80}?\b(\d{1,2}\s*[-:]\s*\d{1,2})\b", source_text, re.I)
-    vote_split = vote_match.group(1).replace(" ", "") if vote_match else ""
+    # Preserve a published target range as a range; do not collapse it to a misleading single rate.
+    range_match = re.search(
+        r"\bto\s+(\d{1,2}(?:\.\d{1,3})?)\s+to\s+(\d{1,2}(?:\.\d{1,3}|-\d+/\d+)?)\s+percent\b",
+        source_text, re.I
+    )
+    policy_rate_range = ""
+    if range_match:
+        lower = float(range_match.group(1))
+        upper_raw = range_match.group(2)
+        if "-" in upper_raw and "/" in upper_raw:
+            whole, fraction = upper_raw.split("-", 1)
+            numerator, denominator = fraction.split("/", 1)
+            upper = float(whole) + float(numerator) / float(denominator)
+        else:
+            upper = float(upper_raw)
+        policy_rate_range = f"{lower:.2f}%–{upper:.2f}%"
+        policy_rate = None
+    else:
+        rate_match = re.search(r"\b(?:to|at|of)\s+(\d{1,2}(?:\.\d{1,3})?)\s*%", source_text, re.I)
+        policy_rate = float(rate_match.group(1)) if rate_match else None
+
+    # Central-bank statements commonly phrase this as "approved ... by a 12-0 vote".
+    vote_match = (
+        re.search(r"\b(\d{1,2})\s*[-:]\s*(\d{1,2})\s+vote\b", source_text, re.I)
+        or re.search(r"\b(?:vote(?:d|s| split)?|voting|approved by|supported by)\b[^.\n]{0,80}?\b(\d{1,2})\s*[-:]\s*(\d{1,2})\b", source_text, re.I)
+    )
+    vote_split = f"{vote_match.group(1)}-{vote_match.group(2)}" if vote_match else ""
+
+    # A hike/cut is an action-based tone signal, not a claim about forward guidance.
+    if tone == "unclear" and decision == "hike":
+        tone = "hawkish"
+        reasons.append("Policy action was a rate hike; forward guidance still requires manual review.")
+    elif tone == "unclear" and decision == "cut":
+        tone = "dovish"
+        reasons.append("Policy action was a rate cut; forward guidance still requires manual review.")
 
     published = _published_date(item.get("published"))
     now = datetime.now(timezone.utc)
@@ -182,7 +213,8 @@ def classify_announcement(item):
 
     return {
         "category": category, "relevance": relevance, "tone": tone,
-        "decision": decision, "policy_rate": policy_rate, "vote_split": vote_split,
+        "decision": decision, "policy_rate": policy_rate, "policy_rate_range": policy_rate_range,
+        "vote_split": vote_split,
         "confidence": round(confidence, 2), "published_at": published.isoformat() if published else None,
         "age_days": age_days, "is_stale": stale, "reasons": reasons,
         "review_state": "needs_review",
@@ -196,10 +228,11 @@ def build_router(engine, db_context, require_admin):
         conn.execute(text("""CREATE TABLE IF NOT EXISTS central_bank_classifications (
             item_key TEXT PRIMARY KEY, currency TEXT NOT NULL, category TEXT NOT NULL,
             relevance TEXT NOT NULL, tone TEXT NOT NULL, decision TEXT NOT NULL,
-            policy_rate FLOAT, vote_split TEXT NOT NULL DEFAULT '',
+            policy_rate FLOAT, policy_rate_range TEXT NOT NULL DEFAULT '', vote_split TEXT NOT NULL DEFAULT '',
             confidence FLOAT NOT NULL, published_at TEXT, age_days INTEGER,
             is_stale BOOLEAN NOT NULL DEFAULT FALSE, reasons TEXT NOT NULL,
             review_state TEXT NOT NULL DEFAULT 'needs_review', classified_at TEXT NOT NULL)"""))
+        conn.execute(text("ALTER TABLE central_bank_classifications ADD COLUMN IF NOT EXISTS policy_rate_range TEXT NOT NULL DEFAULT ''"))
 
     with db_context() as conn:
         conn.execute(text("""CREATE TABLE IF NOT EXISTS central_bank_documents (
@@ -347,12 +380,12 @@ def build_router(engine, db_context, require_admin):
                 item = dict(row)
                 result = classify_announcement(item)
                 conn.execute(text("""INSERT INTO central_bank_classifications
-                    (item_key,currency,category,relevance,tone,decision,policy_rate,vote_split,
+                    (item_key,currency,category,relevance,tone,decision,policy_rate,policy_rate_range,vote_split,
                      confidence,published_at,age_days,is_stale,reasons,review_state,classified_at)
-                    VALUES(:item_key,:currency,:category,:relevance,:tone,:decision,:policy_rate,:vote_split,
+                    VALUES(:item_key,:currency,:category,:relevance,:tone,:decision,:policy_rate,:policy_rate_range,:vote_split,
                      :confidence,:published_at,:age_days,:is_stale,:reasons,:review_state,:classified_at)
                     ON CONFLICT(item_key) DO UPDATE SET category=:category,relevance=:relevance,
-                     tone=:tone,decision=:decision,policy_rate=:policy_rate,vote_split=:vote_split,
+                     tone=:tone,decision=:decision,policy_rate=:policy_rate,policy_rate_range=:policy_rate_range,vote_split=:vote_split,
                      confidence=:confidence,published_at=:published_at,age_days=:age_days,
                      is_stale=:is_stale,reasons=:reasons,review_state=:review_state,classified_at=:classified_at"""),
                     {"item_key": item["item_key"], "currency": item["currency"], **result,
@@ -382,7 +415,7 @@ def build_router(engine, db_context, require_admin):
         with db_context() as conn:
             rows = conn.execute(text("""SELECT n.item_key,n.currency,n.bank_name,n.title,n.link,
                 n.published,n.summary,n.status,c.category,c.relevance,c.tone,c.decision,
-                c.policy_rate,c.vote_split,c.confidence,c.age_days,c.is_stale,c.reasons,
+                c.policy_rate,c.policy_rate_range,c.vote_split,c.confidence,c.age_days,c.is_stale,c.reasons,
                 c.review_state,c.classified_at
                 FROM central_bank_news n JOIN central_bank_classifications c ON n.item_key=c.item_key""" +
                 where + " ORDER BY c.relevance ASC, n.published DESC LIMIT :limit"), params).mappings().all()
