@@ -112,7 +112,7 @@ def classify_announcement(item):
 
     patterns = [
         ("policy_decision", r"\b(rate decision|interest rate decision|policy rate decision|cash rate decision|official cash rate decision|ocr held|ocr lowered|ocr raised|rate held|rates held|rate cut|rate hike|rate increase|rate decreased|rate reduced|monetary policy decision|fomc statement|monetary policy statement|monetary policy assessment)\b"),
-        ("meeting_minutes", r"\b(minutes of|meeting minutes|minutes from|record of meeting|monetary policy committee minutes|fomc minutes)\b"),
+        ("meeting_minutes", r"\b(monetary policy committee minutes|mpc minutes|fomc minutes|monetary policy committee meeting record|minutes of the monetary policy committee)\b"),
         ("economic_projections", r"\b(economic projections|summary of economic projections|staff projections|inflation forecast|growth forecast|outlook projections)\b"),
         ("monetary_policy_report", r"\b(monetary policy report|monetary policy review|inflation report|statement on monetary policy)\b"),
         ("central_bank_speech", r"\b(speech|remarks|address|interview|governor .* said|governor .* speaks|testimony)\b"),
@@ -139,13 +139,14 @@ def classify_announcement(item):
         relevance = "low"
 
     tone = "unclear"
-    if re.search(r"\b(hawkish|more restrictive|further tightening|additional tightening|raise rates|higher for longer)\b", content):
+    tone_eligible = category in {"policy_decision", "central_bank_speech"}
+    if tone_eligible and re.search(r"\b(hawkish|more restrictive|further tightening|additional tightening|raise rates|higher for longer)\b", content):
         tone = "hawkish"
         reasons.append("Explicit hawkish wording detected; verify in the full source.")
-    elif re.search(r"\b(dovish|easing bias|rate cuts ahead|lower rates|monetary easing|further easing)\b", content):
+    elif tone_eligible and re.search(r"\b(dovish|easing bias|rate cuts ahead|lower rates|monetary easing|further easing)\b", content):
         tone = "dovish"
         reasons.append("Explicit dovish wording detected; verify in the full source.")
-    elif re.search(r"\b(unchanged|maintain(ed)? the policy rate|held the policy rate|no change to the policy rate)\b", content):
+    elif tone_eligible and re.search(r"\b(unchanged|maintain(ed)? the policy rate|held the policy rate|no change to the policy rate)\b", content):
         tone = "neutral"
         reasons.append("Headline or summary describes an unchanged policy setting; this does not establish the full forward guidance.")
 
