@@ -69,8 +69,7 @@ class _AnnouncementText(HTMLParser):
 
     def result(self):
         body = re.sub(r"[ \t]+", " ", " ".join(self.parts))
-        body = re.sub(r" *\n *", "\\n", body)
-        body = re.sub(r"\n{3,}", "\\n\\n", body).strip()
+        body = re.sub(r"\n{3,}", "\n\n", body).strip()
         return " ".join(self.title_parts).strip(), body[:100000]
 
 def _is_official_url(currency, url):
