@@ -430,6 +430,44 @@ def build_router(engine, db_context, require_admin):
         return {"classified": saved, "results": output,
                 "warning": "Rule-based triage only. Verify the full official source before approving any score change."}
 
+    @router.get("/central-banks/diagnostics")
+    def central_bank_diagnostics():
+        """Summarize feed, extraction and classification coverage without exposing source text."""
+        with db_context() as conn:
+            news_total = conn.execute(text("SELECT COUNT(*) FROM central_bank_news")).scalar() or 0
+            news_by_currency = conn.execute(text(
+                "SELECT currency, COUNT(*) AS total FROM central_bank_news GROUP BY currency ORDER BY currency"
+            )).mappings().all()
+            extraction_by_status = conn.execute(text(
+                "SELECT extraction_status, COUNT(*) AS total FROM central_bank_documents "
+                "GROUP BY extraction_status ORDER BY extraction_status"
+            )).mappings().all()
+            extraction_by_currency = conn.execute(text(
+                "SELECT currency, extraction_status, COUNT(*) AS total FROM central_bank_documents "
+                "GROUP BY currency, extraction_status ORDER BY currency, extraction_status"
+            )).mappings().all()
+            classified_total = conn.execute(text(
+                "SELECT COUNT(*) FROM central_bank_classifications"
+            )).scalar() or 0
+            classified_by_category = conn.execute(text(
+                "SELECT category, COUNT(*) AS total FROM central_bank_classifications "
+                "GROUP BY category ORDER BY total DESC, category"
+            )).mappings().all()
+            error_samples = conn.execute(text(
+                "SELECT currency, extraction_status, http_status, error FROM central_bank_documents "
+                "WHERE extraction_status <> 'ok' ORDER BY fetched_at DESC LIMIT 15"
+            )).mappings().all()
+        return {
+            "news_total": news_total,
+            "news_by_currency": [dict(row) for row in news_by_currency],
+            "extraction_by_status": [dict(row) for row in extraction_by_status],
+            "extraction_by_currency": [dict(row) for row in extraction_by_currency],
+            "classified_total": classified_total,
+            "classified_by_category": [dict(row) for row in classified_by_category],
+            "recent_extraction_errors": [dict(row) for row in error_samples],
+            "note": "Diagnostics only. Classification remains review-only and does not change currency scores."
+        }
+
     @router.get("/central-banks/intelligence")
     def get_intelligence(currency: str | None = None, relevance: str | None = None,
                          limit: int = Query(default=100, ge=1, le=500)):
