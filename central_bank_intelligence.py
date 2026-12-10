@@ -146,7 +146,7 @@ def classify_announcement(item):
     elif tone_eligible and re.search(r"\b(dovish|easing bias|rate cuts ahead|lower rates|monetary easing|further easing)\b", content):
         tone = "dovish"
         reasons.append("Explicit dovish wording detected; verify in the full source.")
-    elif tone_eligible and re.search(r"\b(unchanged|maintain(ed)? the policy rate|held the policy rate|no change to the policy rate)\b", content):
+    elif tone_eligible and re.search(r"\b(unchanged|maintain(s|ed)? the policy rate|held the policy rate|no change to the policy rate)\b", content):
         tone = "neutral"
         reasons.append("Headline or summary describes an unchanged policy setting; this does not establish the full forward guidance.")
 
@@ -157,7 +157,7 @@ def classify_announcement(item):
     elif category == "policy_decision" and (re.search(r"\b(rate cut|cut rates|lowered (the )?(policy |cash |official cash )?rate|reduced (the )?(policy |cash )?rate|ocr lowered)\b", content)
             or re.search(r"\b(decided to|decision to) lower\b[^.\n]{0,120}\b(rate|target range)\b", content)):
         decision = "cut"
-    elif category == "policy_decision" and (re.search(r"\b(held (the )?(policy |cash |official cash )?rate|rate held|ocr held|maintained (the )?(policy |cash )?rate)\b", content) or re.search(r"\b(leaves?|leaving)\b[^.\n]{0,100}\b(policy |cash |official cash )?rate\b[^.\n]{0,80}\b(unchanged|at the same level)\b", content)):
+    elif category == "policy_decision" and (re.search(r"\b(held (the )?(policy |cash |official cash )?rate|rate held|ocr held|maintain(s|ed)? (the )?(policy |cash |official cash )?rate)\b", content) or re.search(r"\b(leaves?|leaving)\b[^.\n]{0,100}\b(policy |cash |official cash )?rate\b[^.\n]{0,80}\b(unchanged|at the same level)\b", content)):
         decision = "hold"
 
     # Preserve a published target range as a range; do not collapse it to a misleading single rate.
