@@ -37,7 +37,7 @@ def _child_text(element, names):
 
 def _clean(value, limit=4000):
     value = unescape(re.sub(r"<[^>]+>", " ", value or ""))
-    return re.sub(r"\\s+", " ", value).strip()[:limit]
+    return re.sub(r"\s+", " ", value).strip()[:limit]
 
 
 def _parse_feed(xml_text):
