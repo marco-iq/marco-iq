@@ -1,6 +1,11 @@
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
+from hashlib import sha256
+from html.parser import HTMLParser
+from urllib.parse import urlparse
 import re
+
+import httpx
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import text
@@ -10,6 +15,74 @@ CATEGORIES = (
     "monetary_policy_report", "central_bank_speech", "financial_stability",
     "research_or_statistics", "administrative_or_routine", "other"
 )
+
+OFFICIAL_HOSTS = {
+    "USD": ("federalreserve.gov",),
+    "EUR": ("ecb.europa.eu",),
+    "GBP": ("bankofengland.co.uk",),
+    "CHF": ("snb.ch",),
+    "JPY": ("boj.or.jp",),
+    "CAD": ("bankofcanada.ca",),
+    "AUD": ("rba.gov.au",),
+    "NZD": ("rbnz.govt.nz",),
+}
+
+class _AnnouncementText(HTMLParser):
+    """Extract readable announcement text while excluding navigation and scripts."""
+    SKIP = {"script", "style", "noscript", "svg", "nav", "header", "footer", "aside", "form"}
+    BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr", "section"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.hidden = []
+        self.title_parts = []
+        self.in_title = False
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if tag == "title":
+            self.in_title = True
+        if tag in self.SKIP:
+            self.hidden.append(tag)
+        if not self.hidden and tag in self.BLOCK:
+            self.parts.append("\\n")
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if tag == "title":
+            self.in_title = False
+        if tag in self.hidden:
+            index = len(self.hidden) - 1 - self.hidden[::-1].index(tag)
+            self.hidden = self.hidden[:index]
+        if not self.hidden and tag in self.BLOCK:
+            self.parts.append("\\n")
+
+    def handle_data(self, data):
+        value = (data or "").strip()
+        if not value:
+            return
+        if self.in_title:
+            self.title_parts.append(value)
+        if not self.hidden:
+            self.parts.append(value)
+
+    def result(self):
+        body = re.sub(r"[ \\t]+", " ", " ".join(self.parts))
+        body = re.sub(r" *\\n *", "\\n", body)
+        body = re.sub(r"\\n{3,}", "\\n\\n", body).strip()
+        return " ".join(self.title_parts).strip(), body[:100000]
+
+def _is_official_url(currency, url):
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        return parsed.scheme == "https" and any(
+            host == domain or host.endswith("." + domain)
+            for domain in OFFICIAL_HOSTS.get(currency, ())
+        )
+    except (TypeError, ValueError):
+        return False
 
 def _published_date(value):
     if not value:
@@ -122,6 +195,125 @@ def build_router(engine, db_context, require_admin):
             confidence FLOAT NOT NULL, published_at TEXT, age_days INTEGER,
             is_stale BOOLEAN NOT NULL DEFAULT FALSE, reasons TEXT NOT NULL,
             review_state TEXT NOT NULL DEFAULT 'needs_review', classified_at TEXT NOT NULL)"""))
+
+    with db_context() as conn:
+        conn.execute(text("""CREATE TABLE IF NOT EXISTS central_bank_documents (
+            item_key TEXT PRIMARY KEY, currency TEXT NOT NULL, source_url TEXT NOT NULL,
+            final_url TEXT NOT NULL DEFAULT '', page_title TEXT NOT NULL DEFAULT '',
+            content_type TEXT NOT NULL DEFAULT '', http_status INTEGER,
+            body_text TEXT NOT NULL DEFAULT '', body_hash TEXT NOT NULL DEFAULT '',
+            extraction_status TEXT NOT NULL DEFAULT 'pending',
+            error TEXT NOT NULL DEFAULT '', fetched_at TEXT NOT NULL)"""))
+
+    @router.post("/central-banks/fetch-full", dependencies=[Depends(require_admin)])
+    def fetch_full_announcements(currency: str | None = None, status: str = "new",
+                                 limit: int = Query(default=20, ge=1, le=100)):
+        if status not in ("new", "reviewed", "dismissed", "all"):
+            raise HTTPException(400, "status must be new, reviewed, dismissed or all")
+        clauses, params = [], {"limit": limit}
+        if currency:
+            cur = currency.upper()
+            if cur not in OFFICIAL_HOSTS:
+                raise HTTPException(400, "Unsupported currency")
+            clauses.append("currency=:currency")
+            params["currency"] = cur
+        if status != "all":
+            clauses.append("status=:status")
+            params["status"] = status
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        with db_context() as conn:
+            rows = conn.execute(text("SELECT item_key,currency,title,link FROM central_bank_news" +
+                where + " ORDER BY published DESC LIMIT :limit"), params).mappings().all()
+
+        fetched_at = datetime.now(timezone.utc).isoformat()
+        results = []
+        headers = {"User-Agent": "MarcoIQ/1.0 (official central-bank announcement reader)"}
+        with httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=True,
+                          max_redirects=5, headers=headers) as client:
+            for row in rows:
+                item = dict(row)
+                source_url = (item.get("link") or "").strip()
+                doc = {
+                    "item_key": item["item_key"], "currency": item["currency"],
+                    "source_url": source_url, "final_url": "", "page_title": "",
+                    "content_type": "", "http_status": None, "body_text": "",
+                    "body_hash": "", "extraction_status": "failed", "error": "",
+                    "fetched_at": fetched_at
+                }
+                try:
+                    if not _is_official_url(item["currency"], source_url):
+                        raise ValueError("Source URL is not on the approved official domain for this central bank.")
+                    response = client.get(source_url)
+                    doc["http_status"] = response.status_code
+                    doc["final_url"] = str(response.url)
+                    doc["content_type"] = response.headers.get("content-type", "").split(";")[0].lower()
+                    if not _is_official_url(item["currency"], doc["final_url"]):
+                        raise ValueError("Redirect left the approved official central-bank domain.")
+                    response.raise_for_status()
+                    if "html" not in doc["content_type"]:
+                        doc["extraction_status"] = "unsupported_content_type"
+                        doc["error"] = "Expected an HTML announcement page; received " + (doc["content_type"] or "unknown content type")
+                    else:
+                        parser = _AnnouncementText()
+                        parser.feed(response.text)
+                        page_title, body_text = parser.result()
+                        doc["page_title"] = page_title or item["title"]
+                        doc["body_text"] = body_text
+                        doc["body_hash"] = sha256(body_text.encode("utf-8")).hexdigest() if body_text else ""
+                        doc["extraction_status"] = "ok" if len(body_text) >= 200 else "thin_content"
+                        if doc["extraction_status"] != "ok":
+                            doc["error"] = "Page returned too little readable text; inspect the source manually."
+                except (httpx.HTTPError, ValueError) as exc:
+                    doc["error"] = str(exc)[:1000]
+                with db_context() as conn:
+                    conn.execute(text("""INSERT INTO central_bank_documents
+                        (item_key,currency,source_url,final_url,page_title,content_type,http_status,
+                         body_text,body_hash,extraction_status,error,fetched_at)
+                        VALUES(:item_key,:currency,:source_url,:final_url,:page_title,:content_type,:http_status,
+                         :body_text,:body_hash,:extraction_status,:error,:fetched_at)
+                        ON CONFLICT(item_key) DO UPDATE SET source_url=:source_url,final_url=:final_url,
+                         page_title=:page_title,content_type=:content_type,http_status=:http_status,
+                         body_text=:body_text,body_hash=:body_hash,extraction_status=:extraction_status,
+                         error=:error,fetched_at=:fetched_at"""), doc)
+                results.append({
+                    "item_key": item["item_key"], "currency": item["currency"],
+                    "title": item["title"], "extraction_status": doc["extraction_status"],
+                    "http_status": doc["http_status"], "characters": len(doc["body_text"]),
+                    "page_title": doc["page_title"], "preview": doc["body_text"][:500],
+                    "error": doc["error"]
+                })
+        return {"fetched": len(results), "successful": sum(1 for x in results if x["extraction_status"] == "ok"),
+                "results": results,
+                "warning": "Full-page text is evidence for review only. This endpoint does not classify policy or change scores."}
+
+    @router.get("/central-banks/documents")
+    def get_full_documents(currency: str | None = None, item_key: str | None = None,
+                           limit: int = Query(default=20, ge=1, le=100),
+                           max_chars: int = Query(default=12000, ge=500, le=30000)):
+        clauses, params = [], {"limit": limit}
+        if currency:
+            cur = currency.upper()
+            if cur not in OFFICIAL_HOSTS:
+                raise HTTPException(400, "Unsupported currency")
+            clauses.append("currency=:currency")
+            params["currency"] = cur
+        if item_key:
+            clauses.append("item_key=:item_key")
+            params["item_key"] = item_key
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        with db_context() as conn:
+            rows = conn.execute(text("SELECT item_key,currency,source_url,final_url,page_title,content_type,",
+                ).mappings().all() if False else text(
+                "SELECT item_key,currency,source_url,final_url,page_title,content_type,http_status," +
+                "body_text,body_hash,extraction_status,error,fetched_at FROM central_bank_documents" +
+                where + " ORDER BY fetched_at DESC LIMIT :limit"), params).mappings().all()
+        documents = []
+        for row in rows:
+            doc = dict(row)
+            doc["body_text"] = (doc.get("body_text") or "")[:max_chars]
+            doc["truncated"] = len(doc.get("body_text") or "") >= max_chars
+            documents.append(doc)
+        return {"documents": documents, "count": len(documents)}
 
     @router.post("/central-banks/classify", dependencies=[Depends(require_admin)])
     def classify_news(currency: str | None = None, status: str = "new",
