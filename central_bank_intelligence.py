@@ -150,16 +150,18 @@ def classify_announcement(item):
         reasons.append("Headline or summary describes an unchanged policy setting; this does not establish the full forward guidance.")
 
     decision = "unknown"
-    if re.search(r"\b(rate hike|hiked rates|raised (the )?(policy |cash |official cash )?rate|increased (the )?(policy |cash )?rate|ocr raised)\b", content):
+    if (re.search(r"\b(rate hike|hiked rates|raised (the )?(policy |cash |official cash )?rate|increased (the )?(policy |cash )?rate|ocr raised)\b", content)
+            or re.search(r"\b(decided to|decision to) raise\b[^.\n]{0,120}\b(rate|target range)\b", content)):
         decision = "hike"
-    elif re.search(r"\b(rate cut|cut rates|lowered (the )?(policy |cash |official cash )?rate|reduced (the )?(policy |cash )?rate|ocr lowered)\b", content):
+    elif (re.search(r"\b(rate cut|cut rates|lowered (the )?(policy |cash |official cash )?rate|reduced (the )?(policy |cash )?rate|ocr lowered)\b", content)
+            or re.search(r"\b(decided to|decision to) lower\b[^.\n]{0,120}\b(rate|target range)\b", content)):
         decision = "cut"
     elif re.search(r"\b(held (the )?(policy |cash |official cash )?rate|rate held|ocr held|maintained (the )?(policy |cash )?rate)\b", content):
         decision = "hold"
 
-    rate_match = re.search(r"\b(?:to|at|of)\s+(\d{1,2}(?:\.\d{1,3})?)\s*%", title + " " + summary, re.I)
+    rate_match = re.search(r"\b(?:to|at|of)\s+(\d{1,2}(?:\.\d{1,3})?)\s*%", source_text, re.I)
     policy_rate = float(rate_match.group(1)) if rate_match else None
-    vote_match = re.search(r"\b(?:vote(?:d|s| split)?|voting|approved by|supported by)\b[^.\\n]{0,50}?\b(\d{1,2}\s*[-:]\s*\d{1,2})\b", title + " " + summary, re.I)
+    vote_match = re.search(r"\b(?:vote(?:d|s| split)?|voting|approved by|supported by)\b[^.\n]{0,80}?\b(\d{1,2}\s*[-:]\s*\d{1,2})\b", source_text, re.I)
     vote_split = vote_match.group(1).replace(" ", "") if vote_match else ""
 
     published = _published_date(item.get("published"))
