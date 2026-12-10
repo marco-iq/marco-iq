@@ -658,7 +658,7 @@ def analyze_fred_risk():
             oil_context = {"latest_usd_per_barrel": round(float(oil[0]["value"]), 2),
                            "observation_date": oil[0]["observation_date"]}
             details.append(
-                f"WTI crude oil context: \${oil_context['latest_usd_per_barrel']:.2f} per barrel on {oil_context['observation_date']}; not independently scored in this risk estimate."
+                f"WTI crude oil context: USD {oil_context['latest_usd_per_barrel']:.2f} per barrel on {oil_context['observation_date']}; not independently scored in this risk estimate."
             )
 
         if not signals:
