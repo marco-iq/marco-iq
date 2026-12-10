@@ -84,7 +84,7 @@ def classify_announcement(item):
 
     rate_match = re.search(r"\b(?:to|at|of)\s+(\d{1,2}(?:\.\d{1,3})?)\s*%", title + " " + summary, re.I)
     policy_rate = float(rate_match.group(1)) if rate_match else None
-    vote_match = re.search(r"\b(\d{1,2}\s*[-:]\s*\d{1,2})\b", title + " " + summary)
+    vote_match = re.search(r"\b(?:vote(?:d|s| split)?|voting|approved by|supported by)\b[^.\\n]{0,50}?\b(\d{1,2}\s*[-:]\s*\d{1,2})\b", title + " " + summary, re.I)
     vote_split = vote_match.group(1).replace(" ", "") if vote_match else ""
 
     published = _published_date(item.get("published"))
