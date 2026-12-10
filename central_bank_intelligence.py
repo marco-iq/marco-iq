@@ -277,7 +277,7 @@ def build_router(engine, db_context, require_admin):
                          "SELECT item_key,currency,title,link,"
                          "ROW_NUMBER() OVER (PARTITION BY currency ORDER BY published DESC) AS row_num "
                          "FROM central_bank_news" + where + ") ranked "
-                         "WHERE row_num <= :limit ORDER BY currency,published DESC")
+                         "WHERE row_num <= :limit ORDER BY currency,row_num")
             else:
                 query = ("SELECT item_key,currency,title,link FROM central_bank_news" +
                          where + " ORDER BY published DESC LIMIT :limit")
