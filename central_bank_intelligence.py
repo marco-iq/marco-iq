@@ -112,7 +112,7 @@ def classify_announcement(item):
 
     patterns = [
         ("policy_decision", r"\b(rate decision|interest rate decision|policy rate decision|cash rate decision|official cash rate decision|ocr held|ocr lowered|ocr raised|ocr increased|rate held|rates held|rate cut|rate hike|rate increase|rate decreased|rate reduced|raises? the policy rate|raised the policy rate|maintains? the policy rate|leaves? the policy rate unchanged|monetary policy decision|fomc statement|monetary policy statement|monetary policy assessment)\b"),
-        ("meeting_minutes", r"\b(monetary policy committee minutes|mpc minutes|fomc minutes|monetary policy committee meeting record|minutes of the monetary policy committee)\b"),
+        ("meeting_minutes", r"\b(monetary policy committee minutes|mpc minutes|fomc minutes|minutes of the federal open market committee|federal open market committee minutes|monetary policy committee meeting record|minutes of the monetary policy committee|minutes of the bank of japan policy board|policy board meeting minutes)\b"),
         ("economic_projections", r"\b(economic projections|summary of economic projections|staff projections|inflation forecast|growth forecast|outlook projections)\b"),
         ("monetary_policy_report", r"\b(monetary policy report|monetary policy review|inflation report|statement on monetary policy)\b"),
         ("central_bank_speech", r"\b(speech|remarks|address|interview|governor .* said|governor .* speaks|testimony)\b"),
@@ -454,7 +454,7 @@ def build_router(engine, db_context, require_admin):
                 "GROUP BY category ORDER BY total DESC, category"
             )).mappings().all()
             error_samples = conn.execute(text(
-                "SELECT currency, extraction_status, http_status, error FROM central_bank_documents "
+                "SELECT currency, source_url, final_url, extraction_status, http_status, error FROM central_bank_documents "
                 "WHERE extraction_status <> 'ok' ORDER BY fetched_at DESC LIMIT 15"
             )).mappings().all()
         return {
