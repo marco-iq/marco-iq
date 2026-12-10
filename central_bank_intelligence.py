@@ -178,8 +178,13 @@ def classify_announcement(item):
         policy_rate_range = f"{lower:.2f}%–{upper:.2f}%"
         policy_rate = None
     elif category == "policy_decision":
-        rate_match = re.search(r"\b(?:deposit facility rate|main refinancing operations rate|marginal lending facility rate|policy rate|cash rate|official cash rate|target rate)\b[^.\n]{0,100}?\b(?:to|at|of)\s+(\d{1,2}(?:\.\d{1,3})?)\s*%", source_text, re.I)
-        policy_rate = float(rate_match.group(1)) if rate_match else None
+        rate_match = re.search(r"\\b(?:deposit facility rate|main refinancing operations rate|marginal lending facility rate|policy rate|cash rate|official cash rate|target rate)\\b[^.\\n]{0,100}?\\b(?:to|at|of)\\s+(\\d{1,2}(?:\\.\\d{1,3})?[¼½¾]?)\\s*%", source_text, re.I)
+        if rate_match:
+            rate_raw = rate_match.group(1)
+            fraction = {"¼": 0.25, "½": 0.50, "¾": 0.75}
+            policy_rate = float(rate_raw[:-1]) + fraction.get(rate_raw[-1], 0.0) if rate_raw[-1] in fraction else float(rate_raw)
+        else:
+            policy_rate = None
     else:
         policy_rate = None
 
