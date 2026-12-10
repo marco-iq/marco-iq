@@ -406,6 +406,87 @@ def analyze_fred():
             "indicators_used": list(signals), "explanation": explanation,
             "warning": "Provisional rules-based analysis, not a complete macro forecast or trading signal."}
 
+
+def _inflation_level_signal(rate):
+    """Policy-pressure signal versus the Fed's 2% longer-run inflation objective."""
+    if rate >= 4.0: return 3.0
+    if rate >= 3.0: return 2.0
+    if rate >= 2.5: return 1.0
+    if rate >= 1.5: return 0.0
+    if rate > 0.0: return -1.0
+    return -3.0
+
+def _annualized_three_month_change(rows, start_index=0):
+    """Annualized change across a three-month span in a monthly price index."""
+    if len(rows) <= start_index + 3:
+        return None
+    earlier = float(rows[start_index + 3]["value"])
+    latest = float(rows[start_index]["value"])
+    if earlier <= 0:
+        return None
+    return ((latest / earlier) ** 4 - 1) * 100
+
+@app.post("/data/analyze/fred/inflation", dependencies=[Depends(require_admin)])
+def analyze_fred_inflation():
+    """Score USD inflation pressure and momentum from FRED headline and core CPI."""
+    with db() as conn:
+        headline = _get_macro_series(conn, "consumer_price_index", limit=30)
+        core = _get_macro_series(conn, "core_cpi", limit=30)
+
+        headline_yoy = _yoy_change(headline)
+        core_yoy = _yoy_change(core)
+        if headline_yoy is None and core_yoy is None:
+            raise HTTPException(409, "Not enough headline or core CPI observations. Run POST /data/ingest/fred first.")
+
+        signals = {}
+        details = []
+        if headline_yoy is not None:
+            signals["headline_cpi"] = _inflation_level_signal(headline_yoy)
+            details.append(f"Headline CPI: {headline_yoy:.2f}% year over year; policy-pressure signal {signals['headline_cpi']:+.1f}.")
+        if core_yoy is not None:
+            signals["core_cpi"] = _inflation_level_signal(core_yoy)
+            details.append(f"Core CPI: {core_yoy:.2f}% year over year; policy-pressure signal {signals['core_cpi']:+.1f}.")
+
+        momentum_values = []
+        for label, rows in (("headline", headline), ("core", core)):
+            recent = _annualized_three_month_change(rows, 0)
+            prior = _annualized_three_month_change(rows, 3)
+            if recent is not None and prior is not None:
+                delta = recent - prior
+                signal = 1.0 if delta >= 0.5 else -1.0 if delta <= -0.5 else 0.0
+                momentum_values.append(signal)
+                details.append(f"{label.title()} CPI momentum: latest 3-month annualized pace {recent:.2f}% versus {prior:.2f}% in the preceding 3-month period; momentum signal {signal:+.1f}.")
+        if momentum_values:
+            signals["inflation_momentum"] = round(sum(momentum_values) / len(momentum_values), 2)
+
+        inflation_score = round(sum(signals.values()) / len(signals), 2)
+        row = conn.execute(text("SELECT pillars FROM scores WHERE currency='USD'")).mappings().first()
+        pillars = json.loads(row["pillars"]) if row else {k: 0 for k in PILLARS}
+        previous = weighted(pillars)
+        pillars["inflation"] = inflation_score
+        explanation = (
+            "Provisional FRED-based USD inflation assessment. Positive scores indicate stronger inflation pressure that may keep Fed policy restrictive; negative scores indicate below-target pressure that may allow easing. This is a policy-pressure measure, not a claim that higher inflation is inherently good for the currency. "
+            "The model compares headline/core CPI with the Fed's 2% longer-run objective and checks recent momentum. "
+            + " ".join(details)
+        )
+        now = datetime.now(timezone.utc).isoformat()
+        conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+            updated_at=:updated,explanation=:explanation WHERE currency='USD'"""),
+            {"pillars": json.dumps(pillars), "previous": previous, "updated": now, "explanation": explanation})
+
+    current = weighted(pillars)
+    return {
+        "currency": "USD",
+        "inflation_score": inflation_score,
+        "previous_total_score": previous,
+        "new_total_score": current,
+        "stance": stance(current),
+        "signals": signals,
+        "indicators_used": [x for x, rows in (("consumer_price_index", headline), ("core_cpi", core)) if rows],
+        "explanation": explanation,
+        "warning": "Provisional rules-based inflation policy-pressure assessment. It does not replace Fed forecasts, inflation expectations, market pricing or real-yield analysis."
+    }
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "Marco IQ Engine", "database": engine.dialect.name, "live_data_connected": False, "fred_provider_configured": bool(os.getenv("FRED_API_KEY"))}
