@@ -2,10 +2,13 @@ from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
 from html.parser import HTMLParser
+from io import BytesIO
 from urllib.parse import urlparse
 import re
 
 import httpx
+from openpyxl import load_workbook
+from pypdf import PdfReader
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import text
@@ -95,6 +98,45 @@ def _is_official_url(currency, url):
         )
     except (TypeError, ValueError):
         return False
+
+def _extract_document_text(content, content_type, fallback_title=""):
+    """Extract text from official HTML, PDF, or XLSX documents."""
+    content_type = (content_type or "").lower()
+    if "html" in content_type:
+        parser = _AnnouncementText()
+        parser.feed(content.decode("utf-8", errors="replace"))
+        title, body = parser.result()
+        return title or fallback_title, body
+    if "pdf" in content_type or content[:5] == b"%PDF-":
+        reader = PdfReader(BytesIO(content), strict=False)
+        parts = []
+        for page_number, page in enumerate(reader.pages):
+            if page_number >= 200:
+                break
+            page_text = page.extract_text() or ""
+            if page_text.strip():
+                parts.append(page_text)
+        return fallback_title, "\\n".join(parts)[:100000]
+    if ("spreadsheetml" in content_type or "excel" in content_type
+            or content[:2] == b"PK"):
+        workbook = load_workbook(BytesIO(content), read_only=True, data_only=True)
+        parts = []
+        try:
+            for sheet in workbook.worksheets:
+                parts.append(f"Sheet: {sheet.title}")
+                for row in sheet.iter_rows(values_only=True):
+                    values = [str(value).strip() for value in row if value is not None and str(value).strip()]
+                    if values:
+                        parts.append(" | ".join(values))
+                    if sum(len(part) for part in parts) >= 100000:
+                        break
+                if sum(len(part) for part in parts) >= 100000:
+                    break
+        finally:
+            workbook.close()
+        return fallback_title, "\\n".join(parts)[:100000]
+    raise ValueError("Unsupported official document content type: " + (content_type or "unknown"))
+
 
 def _published_date(value):
     if not value:
@@ -327,19 +369,21 @@ def build_router(engine, db_context, require_admin):
                     if not _is_official_url(item["currency"], doc["final_url"]):
                         raise ValueError("Redirect left the approved official central-bank domain.")
                     response.raise_for_status()
-                    if "html" not in doc["content_type"]:
+                    if len(response.content) > 15 * 1024 * 1024:
+                        raise ValueError("Official document exceeds the 15 MB extraction safety limit.")
+                    try:
+                        page_title, body_text = _extract_document_text(
+                            response.content, doc["content_type"], item["title"])
+                    except Exception as exc:
                         doc["extraction_status"] = "unsupported_content_type"
-                        doc["error"] = "Expected an HTML announcement page; received " + (doc["content_type"] or "unknown content type")
+                        doc["error"] = ("Document parser could not extract this file: " + str(exc))[:1000]
                     else:
-                        parser = _AnnouncementText()
-                        parser.feed(response.text)
-                        page_title, body_text = parser.result()
                         doc["page_title"] = page_title or item["title"]
                         doc["body_text"] = body_text
                         doc["body_hash"] = sha256(body_text.encode("utf-8")).hexdigest() if body_text else ""
                         doc["extraction_status"] = "ok" if len(body_text) >= 200 else "thin_content"
                         if doc["extraction_status"] != "ok":
-                            doc["error"] = "Page returned too little readable text; inspect the source manually."
+                            doc["error"] = "Document returned too little readable text; scanned PDFs may require OCR or the file may contain limited text."
                 except (httpx.HTTPError, ValueError) as exc:
                     doc["error"] = str(exc)[:1000]
                 with db_context() as conn:
