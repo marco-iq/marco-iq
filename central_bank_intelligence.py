@@ -72,6 +72,19 @@ class _AnnouncementText(HTMLParser):
         body = re.sub(r"\n{3,}", "\n\n", body).strip()
         return " ".join(self.title_parts).strip(), body[:100000]
 
+def _secure_official_url(currency, url):
+    """Upgrade legacy HTTP links only when their host is an approved central bank."""
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        approved = any(host == domain or host.endswith("." + domain)
+                       for domain in OFFICIAL_HOSTS.get(currency, ()))
+        if approved and parsed.scheme.lower() == "http":
+            return parsed._replace(scheme="https").geturl()
+    except (TypeError, ValueError):
+        pass
+    return url
+
 def _is_official_url(currency, url):
     try:
         parsed = urlparse(url)
@@ -296,6 +309,7 @@ def build_router(engine, db_context, require_admin):
             for row in rows:
                 item = dict(row)
                 source_url = (item.get("link") or "").strip()
+                request_url = _secure_official_url(item["currency"], source_url)
                 doc = {
                     "item_key": item["item_key"], "currency": item["currency"],
                     "source_url": source_url, "final_url": "", "page_title": "",
@@ -304,9 +318,9 @@ def build_router(engine, db_context, require_admin):
                     "fetched_at": fetched_at
                 }
                 try:
-                    if not _is_official_url(item["currency"], source_url):
-                        raise ValueError("Source URL is not on the approved official domain for this central bank.")
-                    response = client.get(source_url)
+                    if not _is_official_url(item["currency"], request_url):
+                        raise ValueError("Source URL is not on the approved HTTPS official domain for this central bank.")
+                    response = client.get(request_url)
                     doc["http_status"] = response.status_code
                     doc["final_url"] = str(response.url)
                     doc["content_type"] = response.headers.get("content-type", "").split(";")[0].lower()
