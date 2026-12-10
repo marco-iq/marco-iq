@@ -157,7 +157,7 @@ def classify_announcement(item):
     elif category == "policy_decision" and (re.search(r"\b(rate cut|cut rates|lowered (the )?(policy |cash |official cash )?rate|reduced (the )?(policy |cash )?rate|ocr lowered)\b", content)
             or re.search(r"\b(decided to|decision to) lower\b[^.\n]{0,120}\b(rate|target range)\b", content)):
         decision = "cut"
-    elif category == "policy_decision" and re.search(r"\b(held (the )?(policy |cash |official cash )?rate|rate held|ocr held|maintained (the )?(policy |cash )?rate)\b", content):
+    elif category == "policy_decision" and (re.search(r"\b(held (the )?(policy |cash |official cash )?rate|rate held|ocr held|maintained (the )?(policy |cash )?rate)\b", content) or re.search(r"\b(leaves?|leaving)\b[^.\n]{0,100}\b(policy |cash |official cash )?rate\b[^.\n]{0,80}\b(unchanged|at the same level)\b", content)):
         decision = "hold"
 
     # Preserve a published target range as a range; do not collapse it to a misleading single rate.
