@@ -1,0 +1,75 @@
+name: Marco IQ Central Bank Automation
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marco-iq-central-bank-automation
+  cancel-in-progress: false
+
+jobs:
+  collect-and-classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate configuration
+        shell: bash
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+        run: |
+          if [ -z "$MARCO_ADMIN_KEY" ]; then
+            echo "::error::Add the MARCO_ADMIN_KEY secret in GitHub repository settings."
+            exit 1
+          fi
+
+      - name: Collect official central-bank feeds
+        shell: bash
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 5 --retry-all-errors --retry-delay 10 --max-time 300 \
+            -X POST "$API_URL/central-banks/ingest" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" \
+            -H "Accept: application/json" | tee ingest-result.json
+
+      - name: Extract official announcement documents
+        shell: bash
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 3 --retry-all-errors --retry-delay 10 --max-time 600 \
+            -X POST "$API_URL/central-banks/fetch-full?status=new&limit=100" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" \
+            -H "Accept: application/json" | tee extraction-result.json
+
+      - name: Classify announcements for review
+        shell: bash
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 3 --retry-all-errors --retry-delay 10 --max-time 300 \
+            -X POST "$API_URL/central-banks/classify?status=new&limit=500" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" \
+            -H "Accept: application/json" | tee classification-result.json
+
+      - name: Publish run summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## Marco IQ central-bank automation"
+            echo "- Feed collection, document extraction and classification were attempted."
+            echo "- Results are available in the job logs."
+            echo "- Classifications remain review-only; this workflow does not change currency scores."
+          } >> "$GITHUB_STEP_SUMMARY"
