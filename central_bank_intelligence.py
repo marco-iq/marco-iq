@@ -107,14 +107,15 @@ def classify_announcement(item):
     full_text = item.get("full_text") or ""
     source_text = title + " " + summary + " " + full_text
     content = source_text.lower()
+    metadata_content = (title + " " + summary).lower()
     reasons = []
 
     patterns = [
-        ("policy_decision", r"\b(rate decision|interest rate decision|policy rate|cash rate|official cash rate|ocr held|ocr lowered|ocr raised|rate held|rates held|rate cut|rate hike|rate increase|rate decreased|rate reduced|monetary policy decision|fomc statement|monetary policy statement)\b"),
+        ("policy_decision", r"\b(rate decision|interest rate decision|policy rate decision|cash rate decision|official cash rate decision|ocr held|ocr lowered|ocr raised|rate held|rates held|rate cut|rate hike|rate increase|rate decreased|rate reduced|monetary policy decision|fomc statement|monetary policy statement|monetary policy assessment)\b"),
         ("meeting_minutes", r"\b(minutes of|meeting minutes|minutes from|record of meeting|monetary policy committee minutes|fomc minutes)\b"),
         ("economic_projections", r"\b(economic projections|summary of economic projections|staff projections|inflation forecast|growth forecast|outlook projections)\b"),
         ("monetary_policy_report", r"\b(monetary policy report|monetary policy review|inflation report|statement on monetary policy)\b"),
-        ("central_bank_speech", r"\b(speech|remarks|address|governor .* said|governor .* speaks|testimony)\b"),
+        ("central_bank_speech", r"\b(speech|remarks|address|interview|governor .* said|governor .* speaks|testimony)\b"),
         ("financial_stability", r"\b(financial stability|systemic risk|financial policy committee|banking stability|macroprudential)\b"),
         ("research_or_statistics", r"\b(statistics|statistical release|data release|research paper|analytical note|working paper|survey|indicators for|government bonds held)\b"),
         ("administrative_or_routine", r"\b(appointment|procurement|tender|consultation|recruitment|annual accounts|annual report|website update|restructure|organizational change)\b"),
@@ -149,20 +150,20 @@ def classify_announcement(item):
         reasons.append("Headline or summary describes an unchanged policy setting; this does not establish the full forward guidance.")
 
     decision = "unknown"
-    if (re.search(r"\b(rate hike|hiked rates|raised (the )?(policy |cash |official cash )?rate|increased (the )?(policy |cash )?rate|ocr raised)\b", content)
+    if category == "policy_decision" and (re.search(r"\b(rate hike|hiked rates|raised (the )?(policy |cash |official cash )?rate|increased (the )?(policy |cash )?rate|ocr raised)\b", content)
             or re.search(r"\b(decided to|decision to) raise\b[^.\n]{0,120}\b(rate|target range)\b", content)):
         decision = "hike"
-    elif (re.search(r"\b(rate cut|cut rates|lowered (the )?(policy |cash |official cash )?rate|reduced (the )?(policy |cash )?rate|ocr lowered)\b", content)
+    elif category == "policy_decision" and (re.search(r"\b(rate cut|cut rates|lowered (the )?(policy |cash |official cash )?rate|reduced (the )?(policy |cash )?rate|ocr lowered)\b", content)
             or re.search(r"\b(decided to|decision to) lower\b[^.\n]{0,120}\b(rate|target range)\b", content)):
         decision = "cut"
-    elif re.search(r"\b(held (the )?(policy |cash |official cash )?rate|rate held|ocr held|maintained (the )?(policy |cash )?rate)\b", content):
+    elif category == "policy_decision" and re.search(r"\b(held (the )?(policy |cash |official cash )?rate|rate held|ocr held|maintained (the )?(policy |cash )?rate)\b", content):
         decision = "hold"
 
     # Preserve a published target range as a range; do not collapse it to a misleading single rate.
     range_match = re.search(
         r"\bto\s+(\d{1,2}(?:\.\d{1,3})?)\s+to\s+(\d{1,2}(?:\.\d{1,3}|-\d+/\d+)?)\s+percent\b",
         source_text, re.I
-    )
+    ) if category == "policy_decision" else None
     policy_rate_range = ""
     if range_match:
         lower = float(range_match.group(1))
@@ -175,9 +176,11 @@ def classify_announcement(item):
             upper = float(upper_raw)
         policy_rate_range = f"{lower:.2f}%–{upper:.2f}%"
         policy_rate = None
-    else:
-        rate_match = re.search(r"\b(?:to|at|of)\s+(\d{1,2}(?:\.\d{1,3})?)\s*%", source_text, re.I)
+    elif category == "policy_decision":
+        rate_match = re.search(r"\b(?:deposit facility rate|main refinancing operations rate|marginal lending facility rate|policy rate|cash rate|official cash rate|target rate)\b[^.\n]{0,100}?\b(?:to|at|of)\s+(\d{1,2}(?:\.\d{1,3})?)\s*%", source_text, re.I)
         policy_rate = float(rate_match.group(1)) if rate_match else None
+    else:
+        policy_rate = None
 
     # Central-bank statements commonly phrase this as "approved ... by a 12-0 vote".
     vote_match = (
