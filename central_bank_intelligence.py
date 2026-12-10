@@ -46,7 +46,7 @@ class _AnnouncementText(HTMLParser):
         if tag in self.SKIP:
             self.hidden.append(tag)
         if not self.hidden and tag in self.BLOCK:
-            self.parts.append("\\n")
+            self.parts.append("\n")
 
     def handle_endtag(self, tag):
         tag = tag.lower()
@@ -56,7 +56,7 @@ class _AnnouncementText(HTMLParser):
             index = len(self.hidden) - 1 - self.hidden[::-1].index(tag)
             self.hidden = self.hidden[:index]
         if not self.hidden and tag in self.BLOCK:
-            self.parts.append("\\n")
+            self.parts.append("\n")
 
     def handle_data(self, data):
         value = (data or "").strip()
@@ -68,9 +68,9 @@ class _AnnouncementText(HTMLParser):
             self.parts.append(value)
 
     def result(self):
-        body = re.sub(r"[ \\t]+", " ", " ".join(self.parts))
-        body = re.sub(r" *\\n *", "\\n", body)
-        body = re.sub(r"\\n{3,}", "\\n\\n", body).strip()
+        body = re.sub(r"[ \t]+", " ", " ".join(self.parts))
+        body = re.sub(r" *\n *", "\\n", body)
+        body = re.sub(r"\n{3,}", "\\n\\n", body).strip()
         return " ".join(self.title_parts).strip(), body[:100000]
 
 def _is_official_url(currency, url):
