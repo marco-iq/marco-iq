@@ -105,7 +105,9 @@ def _published_date(value):
 def classify_announcement(item):
     title = item.get("title") or ""
     summary = item.get("summary") or ""
-    content = (title + " " + summary).lower()
+    full_text = item.get("full_text") or ""
+    source_text = title + " " + summary + " " + full_text
+    content = source_text.lower()
     reasons = []
 
     patterns = [
@@ -182,7 +184,9 @@ def classify_announcement(item):
         "decision": decision, "policy_rate": policy_rate, "vote_split": vote_split,
         "confidence": round(confidence, 2), "published_at": published.isoformat() if published else None,
         "age_days": age_days, "is_stale": stale, "reasons": reasons,
-        "review_state": "needs_review"
+        "review_state": "needs_review",
+        "source_document_available": bool(full_text),
+        "source_text_chars": len(full_text)
     }
 
 def build_router(engine, db_context, require_admin):
@@ -302,8 +306,7 @@ def build_router(engine, db_context, require_admin):
             params["item_key"] = item_key
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with db_context() as conn:
-            rows = conn.execute(text("SELECT item_key,currency,source_url,final_url,page_title,content_type,",
-                ).mappings().all() if False else text(
+            rows = conn.execute(text(
                 "SELECT item_key,currency,source_url,final_url,page_title,content_type,http_status," +
                 "body_text,body_hash,extraction_status,error,fetched_at FROM central_bank_documents" +
                 where + " ORDER BY fetched_at DESC LIMIT :limit"), params).mappings().all()
@@ -332,8 +335,10 @@ def build_router(engine, db_context, require_admin):
             params["status"] = status
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with db_context() as conn:
-            rows = conn.execute(text("SELECT * FROM central_bank_news" + where +
-                " ORDER BY published DESC, fetched_at DESC LIMIT :limit"), params).mappings().all()
+            rows = conn.execute(text("SELECT n.*, COALESCE(d.body_text,'') AS full_text " +
+                "FROM central_bank_news n LEFT JOIN central_bank_documents d ON n.item_key=d.item_key" +
+                where.replace("currency=", "n.currency=").replace("status=", "n.status=") +
+                " ORDER BY n.published DESC, n.fetched_at DESC LIMIT :limit"), params).mappings().all()
             saved = 0
             output = []
             now = datetime.now(timezone.utc).isoformat()
