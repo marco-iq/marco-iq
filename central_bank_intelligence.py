@@ -111,7 +111,7 @@ def classify_announcement(item):
     reasons = []
 
     patterns = [
-        ("policy_decision", r"\b(rate decision|interest rate decision|policy rate decision|cash rate decision|official cash rate decision|ocr held|ocr lowered|ocr raised|rate held|rates held|rate cut|rate hike|rate increase|rate decreased|rate reduced|raises? the policy rate|raised the policy rate|maintains? the policy rate|leaves? the policy rate unchanged|monetary policy decision|fomc statement|monetary policy statement|monetary policy assessment)\b"),
+        ("policy_decision", r"\b(rate decision|interest rate decision|policy rate decision|cash rate decision|official cash rate decision|ocr held|ocr lowered|ocr raised|ocr increased|rate held|rates held|rate cut|rate hike|rate increase|rate decreased|rate reduced|raises? the policy rate|raised the policy rate|maintains? the policy rate|leaves? the policy rate unchanged|monetary policy decision|fomc statement|monetary policy statement|monetary policy assessment)\b"),
         ("meeting_minutes", r"\b(monetary policy committee minutes|mpc minutes|fomc minutes|monetary policy committee meeting record|minutes of the monetary policy committee)\b"),
         ("economic_projections", r"\b(economic projections|summary of economic projections|staff projections|inflation forecast|growth forecast|outlook projections)\b"),
         ("monetary_policy_report", r"\b(monetary policy report|monetary policy review|inflation report|statement on monetary policy)\b"),
@@ -146,12 +146,12 @@ def classify_announcement(item):
     elif tone_eligible and re.search(r"\b(dovish|easing bias|rate cuts ahead|lower rates|monetary easing|further easing)\b", content):
         tone = "dovish"
         reasons.append("Explicit dovish wording detected; verify in the full source.")
-    elif tone_eligible and re.search(r"\b(unchanged|maintain(s|ed)? the policy rate|held the policy rate|no change to the policy rate)\b", content):
+    elif tone_eligible and re.search(r"\b(unchanged|maintain(s|ed)? the policy rate|held the policy rate|ocr held|no change to the policy rate)\b", content):
         tone = "neutral"
         reasons.append("Headline or summary describes an unchanged policy setting; this does not establish the full forward guidance.")
 
     decision = "unknown"
-    if category == "policy_decision" and (re.search(r"\b(rate hike|hiked rates|raised (the )?(policy |cash |official cash )?rate|raises? (the )?(policy |cash |official cash )?rate|increased (the )?(policy |cash )?rate|ocr raised)\b", content)
+    if category == "policy_decision" and (re.search(r"\b(rate hike|hiked rates|raised (the )?(policy |cash |official cash )?rate|raises? (the )?(policy |cash |official cash )?rate|increased (the )?(policy |cash )?rate|ocr raised|ocr increased)\b", content)
             or re.search(r"\b(decided to|decision to) raise\b[^.\n]{0,120}\b(rate|target range)\b", content)):
         decision = "hike"
     elif category == "policy_decision" and (re.search(r"\b(rate cut|cut rates|lowered (the )?(policy |cash |official cash )?rate|reduced (the )?(policy |cash )?rate|ocr lowered)\b", content)
@@ -178,7 +178,7 @@ def classify_announcement(item):
         policy_rate_range = f"{lower:.2f}%–{upper:.2f}%"
         policy_rate = None
     elif category == "policy_decision":
-        rate_match = re.search(r"\b(?:deposit facility rate|main refinancing operations rate|marginal lending facility rate|policy rate|cash rate|official cash rate|target rate)\b[^.\n]{0,100}?\b(?:to|at|of)\s+(\d{1,2}(?:\.\d{1,3})?[¼½¾]?)\s*%", source_text, re.I)
+        rate_match = re.search(r"\b(?:deposit facility rate|main refinancing operations rate|marginal lending facility rate|policy rate|cash rate|official cash rate|target rate|ocr)\b[^.\n]{0,100}?\b(?:to|at|of)\s+(\d{1,2}(?:\.\d{1,3})?[¼½¾]?)\s*%", source_text, re.I)
         if rate_match:
             rate_raw = rate_match.group(1)
             fraction = {"¼": 0.25, "½": 0.50, "¾": 0.75}
