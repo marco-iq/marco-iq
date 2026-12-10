@@ -111,7 +111,7 @@ def classify_announcement(item):
     reasons = []
 
     patterns = [
-        ("policy_decision", r"\b(rate decision|interest rate decision|policy rate decision|cash rate decision|official cash rate decision|ocr held|ocr lowered|ocr raised|rate held|rates held|rate cut|rate hike|rate increase|rate decreased|rate reduced|monetary policy decision|fomc statement|monetary policy statement|monetary policy assessment)\b"),
+        ("policy_decision", r"\b(rate decision|interest rate decision|policy rate decision|cash rate decision|official cash rate decision|ocr held|ocr lowered|ocr raised|rate held|rates held|rate cut|rate hike|rate increase|rate decreased|rate reduced|raises? the policy rate|raised the policy rate|monetary policy decision|fomc statement|monetary policy statement|monetary policy assessment)\b"),
         ("meeting_minutes", r"\b(monetary policy committee minutes|mpc minutes|fomc minutes|monetary policy committee meeting record|minutes of the monetary policy committee)\b"),
         ("economic_projections", r"\b(economic projections|summary of economic projections|staff projections|inflation forecast|growth forecast|outlook projections)\b"),
         ("monetary_policy_report", r"\b(monetary policy report|monetary policy review|inflation report|statement on monetary policy)\b"),
@@ -151,7 +151,7 @@ def classify_announcement(item):
         reasons.append("Headline or summary describes an unchanged policy setting; this does not establish the full forward guidance.")
 
     decision = "unknown"
-    if category == "policy_decision" and (re.search(r"\b(rate hike|hiked rates|raised (the )?(policy |cash |official cash )?rate|increased (the )?(policy |cash )?rate|ocr raised)\b", content)
+    if category == "policy_decision" and (re.search(r"\b(rate hike|hiked rates|raised (the )?(policy |cash |official cash )?rate|raises? (the )?(policy |cash |official cash )?rate|increased (the )?(policy |cash )?rate|ocr raised)\b", content)
             or re.search(r"\b(decided to|decision to) raise\b[^.\n]{0,120}\b(rate|target range)\b", content)):
         decision = "hike"
     elif category == "policy_decision" and (re.search(r"\b(rate cut|cut rates|lowered (the )?(policy |cash |official cash )?rate|reduced (the )?(policy |cash )?rate|ocr lowered)\b", content)
