@@ -464,7 +464,6 @@ def list_evidence(currency: str | None = None):
             rows = conn.execute(text("SELECT * FROM evidence ORDER BY id DESC")).mappings().all()
     return {"evidence": [dict(r) for r in rows]}
 
-@app.get("/pairs")
 # Standard 28 major and cross-FX pairs. Each pair appears once in conventional market notation.
 STANDARD_PAIRS = [
     "EURUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDJPY", "USDCAD", "USDCHF",
