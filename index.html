@@ -85,7 +85,8 @@ function setStatus(message){$('updated').textContent=message;}
 function setApiInput(){if($('apiBase'))$('apiBase').value=API_BASE;}
 
 const weights={fundamentals:.30,central:.25,yields:.20,inflation:.15,risk:.10};
-const pairs=['EURUSD','GBPUSD','AUDUSD','NZDUSD','USDJPY','USDCAD','USDCHF','EURGBP','EURJPY','EURCHF','EURCAD','EURAUD','EURNZD','GBPJPY','GBPCHF','GBPCAD','GBPAUD','GBPNZD','CHFJPY','CADJPY','AUDJPY','NZDJPY','CADCHF','AUDCHF','NZDCHF','AUDCAD','NZDCAD','AUDNZD'];\nlet pairData=[];
+const pairs=['EURUSD','GBPUSD','AUDUSD','NZDUSD','USDJPY','USDCAD','USDCHF','EURGBP','EURJPY','EURCHF','EURCAD','EURAUD','EURNZD','GBPJPY','GBPCHF','GBPCAD','GBPAUD','GBPNZD','CHFJPY','CADJPY','AUDJPY','NZDJPY','CADCHF','AUDCHF','NZDCHF','AUDCAD','NZDCAD','AUDNZD'];
+let pairData=[];
 const blank=()=>Object.fromEntries(codes.map(c=>[c,{fundamentals:0,central:0,yields:0,inflation:0,risk:0,previous:0,updatedAt:null,notes:''}]));
 let scores=JSON.parse(localStorage.getItem('marcoScores')||'null')||blank();
 let events=JSON.parse(localStorage.getItem('marcoEvents')||'[]');
