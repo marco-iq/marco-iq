@@ -400,7 +400,7 @@ def build_router(engine, db_context, require_admin):
         with db_context() as conn:
             rows = conn.execute(text("SELECT n.*, COALESCE(d.body_text,'') AS full_text " +
                 "FROM central_bank_news n LEFT JOIN central_bank_documents d ON n.item_key=d.item_key" +
-                where.replace("currency=", "n.currency=").replace("status=", "n.status=") +
+                where.replace("currency IN", "n.currency IN").replace("currency=", "n.currency=").replace("status=", "n.status=") +
                 " ORDER BY n.published DESC, n.fetched_at DESC LIMIT :limit"), params).mappings().all()
             saved = 0
             output = []
