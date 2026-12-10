@@ -122,7 +122,7 @@ def classify_announcement(item):
     ]
     category = "other"
     for candidate, pattern in patterns:
-        if re.search(pattern, content, re.I):
+        if re.search(pattern, metadata_content, re.I):
             category = candidate
             reasons.append("Matched publication-type keywords: " + candidate.replace("_", " "))
             break
