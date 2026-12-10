@@ -253,12 +253,20 @@ def build_router(engine, db_context, require_admin):
         if status not in ("new", "reviewed", "dismissed", "all"):
             raise HTTPException(400, "status must be new, reviewed, dismissed or all")
         clauses, params = [], {"limit": limit}
-        if currency:
-            cur = currency.upper()
-            if cur not in OFFICIAL_HOSTS:
-                raise HTTPException(400, "Unsupported currency")
+        currencies = [x.strip().upper() for x in currency.split(",") if x.strip()] if currency else []
+        invalid = [cur for cur in currencies if cur not in OFFICIAL_HOSTS]
+        if invalid:
+            raise HTTPException(400, "Unsupported currency: " + ", ".join(invalid))
+        if len(currencies) == 1:
             clauses.append("currency=:currency")
-            params["currency"] = cur
+            params["currency"] = currencies[0]
+        elif currencies:
+            placeholders = []
+            for index, cur in enumerate(currencies):
+                key = f"currency_{index}"
+                placeholders.append(":" + key)
+                params[key] = cur
+            clauses.append("currency IN (" + ",".join(placeholders) + ")")
         if status != "all":
             clauses.append("status=:status")
             params["status"] = status
@@ -362,12 +370,21 @@ def build_router(engine, db_context, require_admin):
         if status not in ("new", "reviewed", "dismissed", "all"):
             raise HTTPException(400, "status must be new, reviewed, dismissed or all")
         clauses, params = [], {"limit": limit}
-        if currency:
-            cur = currency.upper()
-            if cur not in ("USD", "EUR", "GBP", "CHF", "JPY", "CAD", "AUD", "NZD"):
-                raise HTTPException(400, "Unsupported currency")
+        supported_currencies = {"USD", "EUR", "GBP", "CHF", "JPY", "CAD", "AUD", "NZD"}
+        currencies = [x.strip().upper() for x in currency.split(",") if x.strip()] if currency else []
+        invalid = [cur for cur in currencies if cur not in supported_currencies]
+        if invalid:
+            raise HTTPException(400, "Unsupported currency: " + ", ".join(invalid))
+        if len(currencies) == 1:
             clauses.append("currency=:currency")
-            params["currency"] = cur
+            params["currency"] = currencies[0]
+        elif currencies:
+            placeholders = []
+            for index, cur in enumerate(currencies):
+                key = f"currency_{index}"
+                placeholders.append(":" + key)
+                params[key] = cur
+            clauses.append("currency IN (" + ",".join(placeholders) + ")")
         if status != "all":
             clauses.append("status=:status")
             params["status"] = status
