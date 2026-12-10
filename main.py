@@ -239,6 +239,10 @@ FRED_SERIES = {
     "DGS2": ("USD", "treasury_2y_yield", "Percent", "Daily"),
     "DFII10": ("USD", "real_10y_treasury_yield", "Percent", "Daily"),
     "DGS10": ("USD", "treasury_10y_yield", "Percent", "Daily"),
+    "VIXCLS": ("USD", "vix", "Index", "Daily"),
+    "SP500": ("USD", "sp500_index", "Index", "Daily"),
+    "NFCI": ("USD", "national_financial_conditions_index", "Index", "Weekly"),
+    "DCOILWTICO": ("USD", "wti_crude_oil", "USD per barrel", "Daily"),
 }
 
 @app.get("/data/catalog")
@@ -562,6 +566,136 @@ def analyze_fred_yields():
         "indicators_used": [name for name, rows in series.items() if rows],
         "explanation": explanation,
         "warning": "Provisional directional yield assessment, not a cross-country yield-spread model or trading signal."
+    }
+
+
+def _three_month_percent_change(rows):
+    """Return percentage change versus the closest observation at least 90 days earlier."""
+    if len(rows) < 2:
+        return None
+    latest = float(rows[0]["value"])
+    if latest == 0:
+        return None
+    latest_date = datetime.strptime(rows[0]["observation_date"], "%Y-%m-%d").date()
+    target = latest_date - timedelta(days=90)
+    prior = next((r for r in rows[1:]
+                  if datetime.strptime(r["observation_date"], "%Y-%m-%d").date() <= target), None)
+    if prior is None or float(prior["value"]) == 0:
+        return None
+    return (latest / float(prior["value"]) - 1) * 100
+
+
+def _vix_risk_signal(change):
+    """Positive means rising fear / risk-off; negative means easing fear / risk-on."""
+    if change >= 5: return 3.0
+    if change >= 2: return 2.0
+    if change >= 1: return 1.0
+    if change <= -5: return -3.0
+    if change <= -2: return -2.0
+    if change <= -1: return -1.0
+    return 0.0
+
+
+def _equity_risk_signal(return_pct):
+    """Invert equity direction: falling equities imply risk-off and potential USD haven demand."""
+    if return_pct <= -10: return 3.0
+    if return_pct <= -5: return 2.0
+    if return_pct <= -2: return 1.0
+    if return_pct >= 10: return -3.0
+    if return_pct >= 5: return -2.0
+    if return_pct >= 2: return -1.0
+    return 0.0
+
+
+def _financial_conditions_signal(change):
+    """A rising NFCI indicates tightening financial conditions."""
+    if change >= 0.20: return 2.0
+    if change >= 0.10: return 1.0
+    if change <= -0.20: return -2.0
+    if change <= -0.10: return -1.0
+    return 0.0
+
+
+@app.post("/data/analyze/fred/risk", dependencies=[Depends(require_admin)])
+def analyze_fred_risk():
+    """Estimate a provisional USD risk-regime score from VIX, equities and NFCI."""
+    with db() as conn:
+        vix = _get_macro_series(conn, "vix", limit=180)
+        equities = _get_macro_series(conn, "sp500_index", limit=180)
+        nfci = _get_macro_series(conn, "national_financial_conditions_index", limit=40)
+        oil = _get_macro_series(conn, "wti_crude_oil", limit=180)
+
+        signals = {}
+        details = []
+
+        if len(vix) >= 2:
+            latest_vix = float(vix[0]["value"])
+            vix_change = _three_month_yield_change(vix)
+            if vix_change is not None:
+                signals["vix_risk_off"] = _vix_risk_signal(vix_change)
+                details.append(
+                    f"VIX is {latest_vix:.2f} and changed by {vix_change:+.2f} index points over approximately three months; risk-regime signal {signals['vix_risk_off']:+.1f}."
+                )
+
+        if len(equities) >= 2:
+            equity_return = _three_month_percent_change(equities)
+            if equity_return is not None:
+                signals["sp500_risk_off"] = _equity_risk_signal(equity_return)
+                details.append(
+                    f"S&P 500 changed by {equity_return:+.2f}% over approximately three months; inverse risk-regime signal {signals['sp500_risk_off']:+.1f}."
+                )
+
+        if len(nfci) >= 2:
+            nfci_change = _three_month_yield_change(nfci)
+            if nfci_change is not None:
+                signals["financial_conditions"] = _financial_conditions_signal(nfci_change)
+                details.append(
+                    f"Chicago Fed NFCI changed by {nfci_change:+.3f} over approximately three months; tightening/easing signal {signals['financial_conditions']:+.1f}."
+                )
+
+        oil_context = None
+        if oil:
+            oil_context = {"latest_usd_per_barrel": round(float(oil[0]["value"]), 2),
+                           "observation_date": oil[0]["observation_date"]}
+            details.append(
+                f"WTI crude oil context: \${oil_context['latest_usd_per_barrel']:.2f} per barrel on {oil_context['observation_date']}; not independently scored in this risk estimate."
+            )
+
+        if not signals:
+            raise HTTPException(409, "Not enough VIX, S&P 500 or NFCI observations. Run POST /data/ingest/fred with VIXCLS, SP500, NFCI and DCOILWTICO.")
+
+        risk_score = round(sum(signals.values()) / len(signals), 2)
+        row = conn.execute(text("SELECT pillars FROM scores WHERE currency='USD'")).mappings().first()
+        pillars = json.loads(row["pillars"]) if row else {k: 0 for k in PILLARS}
+        previous = weighted(pillars)
+        pillars["risk"] = risk_score
+        explanation = (
+            "Provisional FRED-based USD risk-regime assessment. Positive values indicate a more risk-off environment that may increase demand for USD liquidity and safe-haven exposure; negative values indicate a more risk-on environment. "
+            "VIX, broad US equity direction and NFCI are combined with equal weight when available. WTI is shown as commodity context and is not independently scored. "
+            "This is a USD-specific provisional interpretation, not a universal signal for JPY, CHF or commodity currencies. "
+            + " ".join(details)
+        )
+        now = datetime.now(timezone.utc).isoformat()
+        conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+            updated_at=:updated,explanation=:explanation WHERE currency='USD'"""),
+            {"pillars": json.dumps(pillars), "previous": previous, "updated": now,
+             "explanation": explanation})
+
+    current = weighted(pillars)
+    return {
+        "currency": "USD",
+        "risk_score": risk_score,
+        "previous_total_score": previous,
+        "new_total_score": current,
+        "stance": stance(current),
+        "signals": signals,
+        "oil_context": oil_context,
+        "indicators_used": [name for name, rows in (
+            ("vix", vix), ("sp500_index", equities),
+            ("national_financial_conditions_index", nfci), ("wti_crude_oil", oil)
+        ) if rows],
+        "explanation": explanation,
+        "warning": "Provisional USD risk-regime assessment. It does not yet model currency-specific risk sensitivities or global cross-asset correlations."
     }
 
 
