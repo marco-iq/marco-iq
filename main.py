@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, text
 from central_bank_feeds import build_router as build_central_bank_router
+from central_bank_intelligence import build_router as build_central_bank_intelligence_router
 
 CURRENCIES = ["USD", "EUR", "GBP", "CHF", "JPY", "CAD", "AUD", "NZD"]
 PILLARS = {"fundamentals": .30, "central": .25, "yields": .20, "inflation": .15, "risk": .10}
@@ -88,6 +89,7 @@ def require_admin(x_admin_key: str | None = Header(default=None)):
         raise HTTPException(status_code=401, detail="Admin key missing or incorrect")
 
 app.include_router(build_central_bank_router(engine, db, require_admin))
+app.include_router(build_central_bank_intelligence_router(engine, db, require_admin))
 
 def weighted(p):
     return round(sum(max(-5, min(5, float(p.get(k, 0)))) * w for k, w in PILLARS.items()), 3)
