@@ -99,7 +99,7 @@ def _is_official_url(currency, url):
     except (TypeError, ValueError):
         return False
 
-def _extract_document_text(content, content_type, fallback_title=""):
+def _extract_document_text(content, content_type, fallback_title="", source_url=""):
     """Extract text from official HTML, PDF, or XLSX documents."""
     content_type = (content_type or "").lower()
     if "html" in content_type:
@@ -116,9 +116,11 @@ def _extract_document_text(content, content_type, fallback_title=""):
             page_text = page.extract_text() or ""
             if page_text.strip():
                 parts.append(page_text)
-        return fallback_title, "\\n".join(parts)[:100000]
-    if ("spreadsheetml" in content_type or "excel" in content_type
-            or content[:2] == b"PK"):
+        return fallback_title, "\n".join(parts)[:100000]
+    source_path = urlparse(source_url).path.lower() if source_url else ""
+    is_xlsx = ("spreadsheetml" in content_type or "excel" in content_type
+               or source_path.endswith(".xlsx"))
+    if is_xlsx:
         workbook = load_workbook(BytesIO(content), read_only=True, data_only=True)
         parts = []
         try:
@@ -373,7 +375,7 @@ def build_router(engine, db_context, require_admin):
                         raise ValueError("Official document exceeds the 15 MB extraction safety limit.")
                     try:
                         page_title, body_text = _extract_document_text(
-                            response.content, doc["content_type"], item["title"])
+                            response.content, doc["content_type"], item["title"], doc["final_url"])
                     except Exception as exc:
                         doc["extraction_status"] = "unsupported_content_type"
                         doc["error"] = ("Document parser could not extract this file: " + str(exc))[:1000]
