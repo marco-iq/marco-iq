@@ -616,104 +616,131 @@ def _financial_conditions_signal(change):
     return 0.0
 
 
+# Provisional currency sensitivities to a common global risk-off regime.
+# Positive beta = tends to benefit from risk-off; negative beta = tends to suffer.
+# These are explicit starting assumptions, not measured/live FX betas; calibrate later.
+RISK_SENSITIVITY = {
+    "USD": 1.00, "EUR": -0.25, "GBP": -0.25, "CHF": 0.75,
+    "JPY": 0.75, "CAD": -0.40, "AUD": -0.75, "NZD": -0.75,
+}
+
+
 @app.post("/data/analyze/fred/risk", dependencies=[Depends(require_admin)])
 def analyze_fred_risk():
-    """Estimate a provisional USD risk-regime score from VIX, equities and NFCI."""
+    """Apply a shared FRED risk regime through explicit currency sensitivity assumptions."""
     with db() as conn:
         vix = _get_macro_series(conn, "vix", limit=180)
         equities = _get_macro_series(conn, "sp500_index", limit=180)
         nfci = _get_macro_series(conn, "national_financial_conditions_index", limit=40)
         oil = _get_macro_series(conn, "wti_crude_oil", limit=180)
-
         signals = {}
         details = []
-
         if len(vix) >= 2:
             latest_vix = float(vix[0]["value"])
             vix_change = _three_month_yield_change(vix)
             if vix_change is not None:
                 signals["vix_risk_off"] = _vix_risk_signal(vix_change)
-                details.append(
-                    f"VIX is {latest_vix:.2f} and changed by {vix_change:+.2f} index points over approximately three months; risk-regime signal {signals['vix_risk_off']:+.1f}."
-                )
-
+                details.append(f"VIX is {latest_vix:.2f} and changed by {vix_change:+.2f} index points over approximately three months; risk-off signal {signals['vix_risk_off']:+.1f}.")
         if len(equities) >= 2:
             equity_return = _three_month_percent_change(equities)
             if equity_return is not None:
                 signals["sp500_risk_off"] = _equity_risk_signal(equity_return)
-                details.append(
-                    f"S&P 500 changed by {equity_return:+.2f}% over approximately three months; inverse risk-regime signal {signals['sp500_risk_off']:+.1f}."
-                )
-
+                details.append(f"S&P 500 changed by {equity_return:+.2f}% over approximately three months; risk-off signal {signals['sp500_risk_off']:+.1f}.")
         if len(nfci) >= 2:
             nfci_change = _three_month_yield_change(nfci)
             if nfci_change is not None:
                 signals["financial_conditions"] = _financial_conditions_signal(nfci_change)
-                details.append(
-                    f"Chicago Fed NFCI changed by {nfci_change:+.3f} over approximately three months; tightening/easing signal {signals['financial_conditions']:+.1f}."
-                )
-
+                details.append(f"Chicago Fed NFCI changed by {nfci_change:+.3f} over approximately three months; tightening/easing signal {signals['financial_conditions']:+.1f}.")
+        if not signals:
+            raise HTTPException(409, "Not enough VIX, S&P 500 or NFCI observations. Run POST /data/ingest/fred with VIXCLS, SP500 and NFCI.")
+        global_risk_off = round(sum(signals.values()) / len(signals), 2)
         oil_context = None
         if oil:
             oil_context = {"latest_usd_per_barrel": round(float(oil[0]["value"]), 2),
                            "observation_date": oil[0]["observation_date"]}
-            details.append(
-                f"WTI crude oil context: USD {oil_context['latest_usd_per_barrel']:.2f} per barrel on {oil_context['observation_date']}; not independently scored in this risk estimate."
+        updates = []
+        for currency in CURRENCIES:
+            sensitivity = RISK_SENSITIVITY[currency]
+            currency_risk = round(max(-5.0, min(5.0, global_risk_off * sensitivity)), 2)
+            row = conn.execute(text("SELECT pillars FROM scores WHERE currency=:currency"),
+                               {"currency": currency}).mappings().first()
+            pillars = json.loads(row["pillars"]) if row else {k: 0 for k in PILLARS}
+            previous = weighted(pillars)
+            pillars["risk"] = currency_risk
+            explanation = (
+                f"Provisional currency-specific risk overlay. Common risk-off regime score {global_risk_off:+.2f}/5 "
+                f"was multiplied by the {currency} sensitivity assumption {sensitivity:+.2f}, producing a risk pillar "
+                f"of {currency_risk:+.2f}/5. Positive sensitivity means the currency is modelled as benefiting from "
+                f"risk-off conditions; negative sensitivity means it is modelled as risk-sensitive. "
+                "Sensitivity values are transparent starting assumptions, not statistically estimated FX betas. "
+                "The model currently uses US VIX, S&P 500 and Chicago Fed NFCI proxies; it does not yet include "
+                "regional equity, credit, volatility, commodity-beta or FX-flow confirmation. "
+                + " ".join(details)
             )
+            if currency == "CAD" and oil_context:
+                explanation += (
+                    f" WTI context is USD {oil_context['latest_usd_per_barrel']:.2f} per barrel "
+                    f"({oil_context['observation_date']}); oil is not yet scored into CAD risk."
+                )
+            now = datetime.now(timezone.utc).isoformat()
+            conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+                updated_at=:updated,explanation=:explanation WHERE currency=:currency"""),
+                {"pillars": json.dumps(pillars), "previous": previous, "updated": now,
+                 "explanation": explanation, "currency": currency})
+            current = weighted(pillars)
+            updates.append({"currency": currency, "risk_sensitivity_assumption": sensitivity,
+                "risk_score": currency_risk, "previous_total_score": previous,
+                "new_total_score": current, "stance": stance(current), "explanation": explanation})
+    return {"global_risk_off_regime": global_risk_off, "signals": signals,
+        "currency_updates": updates, "oil_context": oil_context,
+        "method": "Common US risk-regime proxy multiplied by explicit currency sensitivity assumptions.",
+        "warning": "Provisional sensitivity overlay only. Betas are not statistically calibrated and regional/global cross-asset confirmation is not yet connected."}
 
-        if not signals:
-            raise HTTPException(409, "Not enough VIX, S&P 500 or NFCI observations. Run POST /data/ingest/fred with VIXCLS, SP500, NFCI and DCOILWTICO.")
 
-        risk_score = round(sum(signals.values()) / len(signals), 2)
-        row = conn.execute(text("SELECT pillars FROM scores WHERE currency='USD'")).mappings().first()
-        pillars = json.loads(row["pillars"]) if row else {k: 0 for k in PILLARS}
-        previous = weighted(pillars)
-        pillars["risk"] = risk_score
-        explanation = (
-            "Provisional FRED-based USD risk-regime assessment. Positive values indicate a more risk-off environment that may increase demand for USD liquidity and safe-haven exposure; negative values indicate a more risk-on environment. "
-            "VIX, broad US equity direction and NFCI are combined with equal weight when available. WTI is shown as commodity context and is not independently scored. "
-            "This is a USD-specific provisional interpretation, not a universal signal for JPY, CHF or commodity currencies. "
-            + " ".join(details)
-        )
-        now = datetime.now(timezone.utc).isoformat()
-        conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
-            updated_at=:updated,explanation=:explanation WHERE currency='USD'"""),
-            {"pillars": json.dumps(pillars), "previous": previous, "updated": now,
-             "explanation": explanation})
-
-    current = weighted(pillars)
-    return {
-        "currency": "USD",
-        "risk_score": risk_score,
-        "previous_total_score": previous,
-        "new_total_score": current,
-        "stance": stance(current),
-        "signals": signals,
-        "oil_context": oil_context,
-        "indicators_used": [name for name, rows in (
-            ("vix", vix), ("sp500_index", equities),
-            ("national_financial_conditions_index", nfci), ("wti_crude_oil", oil)
-        ) if rows],
-        "explanation": explanation,
-        "warning": "Provisional USD risk-regime assessment. It does not yet model currency-specific risk sensitivities or global cross-asset correlations."
-    }
+def _data_status_summary(conn):
+    """Describe actual provider observations and manual assessments without overstating coverage."""
+    source_rows = conn.execute(text("""SELECT currency,source,COUNT(*) AS observations,
+        MAX(observation_date) AS latest_observation
+        FROM macro_observations GROUP BY currency,source ORDER BY currency,source""")).mappings().all()
+    by_currency = {cur: [] for cur in CURRENCIES}
+    providers = {}
+    for row in source_rows:
+        by_currency[row["currency"]].append({"provider": row["source"],
+            "observations": int(row["observations"]), "latest_observation": row["latest_observation"]})
+        providers[row["source"]] = providers.get(row["source"], 0) + int(row["observations"])
+    central_rows = conn.execute(text("""SELECT currency,MAX(assessed_at) AS latest_assessment
+        FROM central_bank_assessments GROUP BY currency""")).mappings().all()
+    central = {row["currency"]: row["latest_assessment"] for row in central_rows}
+    currencies = {cur: {"observation_sources": by_currency[cur],
+        "central_bank_assessment": "manual" if cur in central else "not_recorded",
+        "central_bank_assessed_at": central.get(cur)} for cur in CURRENCIES}
+    return {"coverage": "partial_provider_data" if source_rows else "manual_only",
+        "providers": providers, "fred_configured": bool(os.getenv("FRED_API_KEY")),
+        "currencies": currencies,
+        "limitations": "FRED observations currently cover US macro and risk proxies; World Bank observations are annual baselines; central-bank assessments are manually submitted. A configured provider key does not mean every currency or pillar has a live feed."}
 
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "Marco IQ Engine", "database": engine.dialect.name, "live_data_connected": False, "fred_provider_configured": bool(os.getenv("FRED_API_KEY"))}
+    with db() as conn:
+        status = _data_status_summary(conn)
+    return {"status": "ok", "service": "Marco IQ Engine", "database": engine.dialect.name,
+        "live_data_connected": status["coverage"] == "partial_provider_data",
+        "data_coverage": status["coverage"], "fred_provider_configured": bool(os.getenv("FRED_API_KEY"))}
+
 
 @app.get("/scores")
 def get_scores():
     with db() as conn:
         rows = conn.execute(text("SELECT * FROM scores ORDER BY currency")).mappings().all()
+        data_status = _data_status_summary(conn)
     out = []
     for r in rows:
         p = json.loads(r["pillars"])
         out.append({"currency": r["currency"], "pillars": p, "score": weighted(p),
-                    "previous_score": r["previous_score"], "stance": stance(weighted(p)),
-                    "updated_at": r["updated_at"], "explanation": r["explanation"]})
-    return {"scores": out, "weights": PILLARS, "data_status": "manual inputs; no live feed connected"}
+            "previous_score": r["previous_score"], "stance": stance(weighted(p)),
+            "updated_at": r["updated_at"], "explanation": r["explanation"]})
+    return {"scores": out, "weights": PILLARS, "data_status": data_status}
 
 @app.put("/scores/{currency}", dependencies=[Depends(require_admin)])
 def put_score(currency: str, body: ScoreInput):
