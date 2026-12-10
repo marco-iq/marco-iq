@@ -111,7 +111,7 @@ def classify_announcement(item):
     reasons = []
 
     patterns = [
-        ("policy_decision", r"\b(rate decision|interest rate decision|policy rate decision|cash rate decision|official cash rate decision|ocr held|ocr lowered|ocr raised|rate held|rates held|rate cut|rate hike|rate increase|rate decreased|rate reduced|raises? the policy rate|raised the policy rate|monetary policy decision|fomc statement|monetary policy statement|monetary policy assessment)\b"),
+        ("policy_decision", r"\b(rate decision|interest rate decision|policy rate decision|cash rate decision|official cash rate decision|ocr held|ocr lowered|ocr raised|rate held|rates held|rate cut|rate hike|rate increase|rate decreased|rate reduced|raises? the policy rate|raised the policy rate|maintains? the policy rate|leaves? the policy rate unchanged|monetary policy decision|fomc statement|monetary policy statement|monetary policy assessment)\b"),
         ("meeting_minutes", r"\b(monetary policy committee minutes|mpc minutes|fomc minutes|monetary policy committee meeting record|minutes of the monetary policy committee)\b"),
         ("economic_projections", r"\b(economic projections|summary of economic projections|staff projections|inflation forecast|growth forecast|outlook projections)\b"),
         ("monetary_policy_report", r"\b(monetary policy report|monetary policy review|inflation report|statement on monetary policy)\b"),
