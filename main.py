@@ -504,7 +504,7 @@ def pairs():
             "base_score": vals[base],
             "quote_score": vals[quote],
             "relative_score": s,
-            "outlook": stance(s),
+            "outlook": pair_strength(s),
             "strength": pair_strength(s),
         })
     return {
