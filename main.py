@@ -465,18 +465,55 @@ def list_evidence(currency: str | None = None):
     return {"evidence": [dict(r) for r in rows]}
 
 @app.get("/pairs")
+# Standard 28 major and cross-FX pairs. Each pair appears once in conventional market notation.
+STANDARD_PAIRS = [
+    "EURUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDJPY", "USDCAD", "USDCHF",
+    "EURGBP", "EURJPY", "EURCHF", "EURCAD", "EURAUD", "EURNZD",
+    "GBPJPY", "GBPCHF", "GBPCAD", "GBPAUD", "GBPNZD",
+    "CHFJPY", "CADJPY", "AUDJPY", "NZDJPY",
+    "CADCHF", "AUDCHF", "NZDCHF",
+    "AUDCAD", "NZDCAD", "AUDNZD",
+]
+
+# Pair-relative strength bands, applied to the base-minus-quote score.
+PAIR_STRENGTH_THRESHOLDS = {"mild": 0.25, "moderate": 1.0, "strong": 2.0}
+
+def pair_strength(score):
+    magnitude = abs(score)
+    if magnitude < PAIR_STRENGTH_THRESHOLDS["mild"]:
+        return "neutral"
+    if magnitude >= PAIR_STRENGTH_THRESHOLDS["strong"]:
+        level = "strong"
+    elif magnitude >= PAIR_STRENGTH_THRESHOLDS["moderate"]:
+        level = "moderate"
+    else:
+        level = "mild"
+    direction = "bullish" if score > 0 else "bearish"
+    return f"{level} {direction}"
+
+@app.get("/pairs")
 def pairs():
     with db() as conn:
         rows = conn.execute(text("SELECT currency,pillars FROM scores")).mappings().all()
     vals = {r["currency"]: weighted(json.loads(r["pillars"])) for r in rows}
     result = []
-    for base in CURRENCIES:
-        for quote in CURRENCIES:
-            if base != quote:
-                s = round(vals[base] - vals[quote], 3)
-                result.append({"pair": base + quote, "base_score": vals[base], "quote_score": vals[quote],
-                               "relative_score": s, "outlook": stance(s)})
-    return {"pairs": result}
+    for pair in STANDARD_PAIRS:
+        base, quote = pair[:3], pair[3:]
+        s = round(vals[base] - vals[quote], 3)
+        result.append({
+            "pair": pair,
+            "base_score": vals[base],
+            "quote_score": vals[quote],
+            "relative_score": s,
+            "outlook": stance(s),
+            "strength": pair_strength(s),
+        })
+    return {
+        "pairs": result,
+        "pair_count": len(result),
+        "strength_thresholds": PAIR_STRENGTH_THRESHOLDS,
+        "calculation": "base currency score minus quote currency score",
+    }
 
 
 # International baseline data: World Bank World Development Indicators.
