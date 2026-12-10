@@ -107,7 +107,7 @@ function render(){
  $('bestPair').textContent=pr[0].p;$('bestPairScore').textContent=fmt(pr[0].s);
  $('worstPair').textContent=pr[27].p;$('worstPairScore').textContent=fmt(pr[27].s);
  $('overviewCurrencies').innerHTML=ranked.map(x=>`<tr><td><b>${x.c}</b></td><td class="score ${cls(x.s)}">${fmt(x.s)}</td><td>${stance(x.s)}</td></tr>`).join('');
- $('overviewPairs').innerHTML=[...pr.slice(0,5),...pr.slice(-5).reverse()].map(x=>`<tr><td><b>${x.p}</b></td><td class="score ${cls(x.s)}">${fmt(x.s)}</td><td>${stance(x.s)}</td></tr>`).join('');
+ $('overviewPairs').innerHTML=[...pr.slice(0,5),...pr.slice(-5).reverse()].map(x=>`<tr><td><b>${x.p}</b></td><td class="score ${cls(x.s)}">${fmt(x.s)}</td><td>${x.outlook||stance(x.s)}</td></tr>`).join('');
  $('currencyRows').innerHTML=codes.map(c=>`<tr><td><b>${c}</b></td>${Object.keys(weights).map(k=>`<td><input aria-label="${c} ${k}" data-c="${c}" data-k="${k}" type="number" min="-5" max="5" step=".1" value="${scores[c][k]}" style="width:76px"></td>`).join('')}<td class="score ${cls(score(c))}">${fmt(score(c))}</td><td>${stance(score(c))}</td></tr>`).join('');
  renderPairs();renderEvents();
 }
