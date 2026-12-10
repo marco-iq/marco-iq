@@ -236,6 +236,9 @@ FRED_SERIES = {
     "RSAFS": ("USD", "retail_sales", "Millions of USD", "Monthly"),
     "INDPRO": ("USD", "industrial_production", "Index 2017=100", "Monthly"),
     "FEDFUNDS": ("USD", "federal_funds_rate", "Percent", "Monthly"),
+    "DGS2": ("USD", "treasury_2y_yield", "Percent", "Daily"),
+    "DFII10": ("USD", "real_10y_treasury_yield", "Percent", "Daily"),
+    "DGS10": ("USD", "treasury_10y_yield", "Percent", "Daily"),
 }
 
 @app.get("/data/catalog")
@@ -486,6 +489,81 @@ def analyze_fred_inflation():
         "explanation": explanation,
         "warning": "Provisional rules-based inflation policy-pressure assessment. It does not replace Fed forecasts, inflation expectations, market pricing or real-yield analysis."
     }
+
+
+def _yield_change_signal(change_pp):
+    """Directional signal from a three-month change in yield, in percentage points."""
+    if change_pp >= 0.50: return 3.0
+    if change_pp >= 0.25: return 2.0
+    if change_pp >= 0.10: return 1.0
+    if change_pp <= -0.50: return -3.0
+    if change_pp <= -0.25: return -2.0
+    if change_pp <= -0.10: return -1.0
+    return 0.0
+
+def _three_month_yield_change(rows):
+    """Compare the latest daily yield with the closest observation at least 90 days earlier."""
+    if len(rows) < 2:
+        return None
+    latest_date = datetime.strptime(rows[0]["observation_date"], "%Y-%m-%d").date()
+    target = latest_date - timedelta(days=90)
+    prior = next((r for r in rows[1:]
+                  if datetime.strptime(r["observation_date"], "%Y-%m-%d").date() <= target), None)
+    if prior is None:
+        return None
+    return float(rows[0]["value"]) - float(prior["value"])
+
+@app.post("/data/analyze/fred/yields", dependencies=[Depends(require_admin)])
+def analyze_fred_yields():
+    """Score USD nominal and real yield direction using stored daily FRED observations."""
+    with db() as conn:
+        series = {
+            "2y_nominal": _get_macro_series(conn, "treasury_2y_yield", limit=150),
+            "10y_real": _get_macro_series(conn, "real_10y_treasury_yield", limit=150),
+            "10y_nominal": _get_macro_series(conn, "treasury_10y_yield", limit=150),
+        }
+        signals = {}
+        details = []
+        for key, rows in series.items():
+            change = _three_month_yield_change(rows)
+            if change is None:
+                continue
+            signal = _yield_change_signal(change)
+            signals[key] = signal
+            details.append(
+                f"{key.replace('_', ' ')} changed by {change:+.2f} percentage points over approximately three months; directional signal {signal:+.1f}."
+            )
+        if not signals:
+            raise HTTPException(409, "Not enough daily Treasury yield observations. Run POST /data/ingest/fred after deploying this update.")
+
+        yields_score = round(sum(signals.values()) / len(signals), 2)
+        row = conn.execute(text("SELECT pillars FROM scores WHERE currency='USD'")).mappings().first()
+        pillars = json.loads(row["pillars"]) if row else {k: 0 for k in PILLARS}
+        previous = weighted(pillars)
+        pillars["yields"] = yields_score
+        explanation = (
+            "Provisional FRED-based USD yields assessment. Rising nominal yields can support USD through higher relative returns, while rising real yields can strengthen that channel; falling yields can weaken it. "
+            "This model measures the direction of US yields, not the US-versus-foreign yield differential, and does not account for whether moves reflect growth, inflation risk or term premium. "
+            + " ".join(details)
+        )
+        now = datetime.now(timezone.utc).isoformat()
+        conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+            updated_at=:updated,explanation=:explanation WHERE currency='USD'"""),
+            {"pillars": json.dumps(pillars), "previous": previous, "updated": now,
+             "explanation": explanation})
+    current = weighted(pillars)
+    return {
+        "currency": "USD",
+        "yields_score": yields_score,
+        "previous_total_score": previous,
+        "new_total_score": current,
+        "stance": stance(current),
+        "signals": signals,
+        "indicators_used": [name for name, rows in series.items() if rows],
+        "explanation": explanation,
+        "warning": "Provisional directional yield assessment, not a cross-country yield-spread model or trading signal."
+    }
+
 
 @app.get("/health")
 def health():
