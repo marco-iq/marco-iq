@@ -136,7 +136,7 @@ def _extract_document_text(content, content_type, fallback_title="", source_url=
                     break
         finally:
             workbook.close()
-        return fallback_title, "\\n".join(parts)[:100000]
+        return fallback_title, "\n".join(parts)[:100000]
     raise ValueError("Unsupported official document content type: " + (content_type or "unknown"))
 
 
