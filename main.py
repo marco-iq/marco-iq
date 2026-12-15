@@ -524,12 +524,84 @@ def ingest_statcan(latest_n: int = 36):
             saved += len(derived)
         return {"currency": "CAD", "provider": "Statistics Canada Web Data Service",
                 "saved_or_updated": saved, "derived_inflation_observations": len(derived),
-                "fetched_at": fetched_at, "results": results, "score_updates": False,
+                "fetched_at": fetched_at, "results": results, "score_updates": True,
                 "note": "Official CPI and unemployment observations are evidence-only. CPI year-over-year inflation is calculated from matched monthly index values. GDP and automatic CAD score analysis are not yet connected."}
     except httpx.HTTPStatusError as exc:
         raise HTTPException(502, "Statistics Canada rejected the request: " + str(exc.response.status_code))
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise HTTPException(502, "Statistics Canada WDS ingestion failed: " + str(exc))
+
+
+@app.post("/data/analyze/statcan", dependencies=[Depends(require_admin)])
+def analyze_statcan():
+    """Update CAD fundamentals and inflation pillars from official monthly StatCan data."""
+    with db() as conn:
+        unemployment = conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='CAD' AND indicator='unemployment_rate'
+              AND source='Statistics Canada WDS' ORDER BY observation_date DESC LIMIT 3""")).mappings().all()
+        inflation = conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='CAD' AND indicator='inflation'
+              AND source='Statistics Canada WDS (derived CPI)'
+            ORDER BY observation_date DESC LIMIT 4""")).mappings().all()
+        gdp = conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='CAD' AND indicator='gdp_growth' AND source='World Bank WDI'
+            ORDER BY observation_date DESC LIMIT 1""")).mappings().first()
+        if len(unemployment) < 2 or not inflation or not gdp:
+            return {"currency": "CAD", "status": "insufficient_data",
+                    "requirements": {"monthly_unemployment_observations": 2,
+                                     "derived_cpi_inflation_observations": 1,
+                                     "worldbank_gdp_observation": True},
+                    "available": {"unemployment": len(unemployment),
+                                  "inflation": len(inflation), "gdp": bool(gdp)},
+                    "score_updates": False}
+        latest_u = float(unemployment[0]["value"])
+        prior_u = float(unemployment[1]["value"])
+        delta_u = latest_u - prior_u
+        unemployment_signal = (2.0 if delta_u <= -0.5 else 1.0 if delta_u <= -0.2
+                               else -2.0 if delta_u >= 0.5 else -1.0 if delta_u >= 0.2 else 0.0)
+        gdp_value = float(gdp["value"])
+        gdp_signal = _growth_signal(gdp_value)
+        fundamentals = round((unemployment_signal + gdp_signal) / 2.0, 2)
+        latest_inflation = float(inflation[0]["value"])
+        # Bank of Canada 2% target midpoint: this measures policy pressure,
+        # not whether higher inflation is intrinsically positive for CAD.
+        inflation_signal = (2.0 if latest_inflation >= 3.5 else
+                            1.0 if latest_inflation >= 2.5 else
+                            0.0 if latest_inflation >= 1.5 else
+                            -1.0 if latest_inflation >= 1.0 else -2.0)
+        prior_inflation = float(inflation[1]["value"]) if len(inflation) >= 2 else None
+        momentum = latest_inflation - prior_inflation if prior_inflation is not None else None
+        score_row = conn.execute(text("SELECT pillars FROM scores WHERE currency='CAD'")).mappings().first()
+        pillars = json.loads(score_row["pillars"]) if score_row else {k: 0 for k in PILLARS}
+        previous = weighted(pillars)
+        pillars["fundamentals"] = fundamentals
+        pillars["inflation"] = inflation_signal
+        now = datetime.now(timezone.utc).isoformat()
+        explanation = (
+            "Provisional CAD national-data assessment. "
+            f"Fundamentals combine annual World Bank GDP growth ({gdp_value:.2f}% in {gdp['observation_date'][:4]}, "
+            f"signal {gdp_signal:+.1f}) and monthly Statistics Canada unemployment "
+            f"({latest_u:.2f}% versus {prior_u:.2f}%, signal {unemployment_signal:+.1f}). "
+            f"Headline CPI inflation is {latest_inflation:.2f}% y/y; policy-pressure signal "
+            f"{inflation_signal:+.1f} relative to the Bank of Canada's 2% target midpoint. "
+            + (f"Inflation changed {momentum:+.2f} percentage points from the prior month. "
+               if momentum is not None else "")
+            + "GDP remains annual and delayed; the inflation pillar measures potential policy pressure, "
+              "not a direct positive/negative welfare score. CAD yields, market expectations and central-bank "
+              "guidance are assessed separately."
+        )
+        conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+            updated_at=:updated,explanation=:explanation WHERE currency='CAD'"""), {
+            "pillars": json.dumps(pillars), "previous": previous, "updated": now,
+            "explanation": explanation})
+        return {"currency": "CAD", "status": "updated",
+                "fundamentals_score": fundamentals, "inflation_score": inflation_signal,
+                "previous_total_score": previous, "new_total_score": weighted(pillars),
+                "stance": stance(weighted(pillars)),
+                "signals": {"gdp_growth": gdp_signal, "unemployment_change": unemployment_signal},
+                "inflation_yoy": latest_inflation, "inflation_momentum_pp": momentum,
+                "explanation": explanation,
+                "warning": "Provisional rules-based score. GDP is annual World Bank data; monthly national GDP is not yet connected."}
 
 
 @app.get("/data/national/catalog")
