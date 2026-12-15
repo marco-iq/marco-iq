@@ -258,59 +258,6 @@ jobs:
             echo "- Annual World Bank data is delayed and is not a substitute for timely national releases."
           } >> "$GITHUB_STEP_SUMMARY"
 
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Inspect official ABS CPI and Labour Force data structures
-        run: |
-          set -euo pipefail
-          BASE="https://data.api.abs.gov.au/rest"
-          for dataset in CPI CPI_Q LF; do
-            echo "===== ABS dataset: $dataset ====="
-            if [ "$dataset" = "CPI_Q" ]; then
-              PERIOD="2025-Q1"
-            else
-              PERIOD="2025-01"
-            fi
-            curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 240 \
-              -H "Accept: application/vnd.sdmx.data+csv;labels=both" \
-              "$BASE/data/ABS,$dataset/all?startPeriod=$PERIOD&format=csv" -o "$dataset.csv"
-            echo "CSV header:"
-            head -n 1 "$dataset.csv"
-            echo "Rows retrieved: $(wc -l < "$dataset.csv")"
-            python - "$dataset" <<'PY'
-          import csv, sys
-          dataset = sys.argv[1]
-          with open(dataset + ".csv", newline="", encoding="utf-8-sig") as f:
-              rows = list(csv.DictReader(f))
-          if dataset in ("CPI", "CPI_Q"):
-              print("All-groups CPI rows for national Australia:")
-              for r in rows:
-                  if ("All groups" in r.get("INDEX", "") and
-                      ("Australia" in r.get("REGION", "") or "Weighted average of eight capital cities" in r.get("REGION", ""))):
-                      print({k: r.get(k) for k in ("MEASURE","INDEX","TSEST","REGION","FREQ","TIME_PERIOD","OBS_VALUE","UNIT_MEASURE")})
-          else:
-              print("National seasonally-adjusted unemployment series:")
-              for r in rows:
-                  if (r.get("MEASURE", "").startswith("M13:") and
-                      r.get("SEX", "").startswith("3:") and
-                      r.get("AGE", "").startswith("1599:") and
-                      r.get("TSEST", "").startswith("20:") and
-                      r.get("REGION", "").startswith("1:") and
-                      r.get("FREQ", "").startswith("M:")):
-                      print({k: r.get(k) for k in ("MEASURE","SEX","AGE","TSEST","REGION","FREQ","TIME_PERIOD","OBS_VALUE")})
-          PY
-          done
-      - name: Publish ABS discovery summary
-        if: always()
-        run: |
-          {
-            echo "## Australian Bureau of Statistics API discovery"
-            echo "- Inspected the public CPI_Q and LF dataflows to identify the exact headline CPI and unemployment series."
-            echo "- No AUD scoring is changed by this discovery job."
-          } >> "$GITHUB_STEP_SUMMARY"
-
   score-history-after-national-analysis:
     needs: [fred-refresh-and-analysis, worldbank-weekly-baseline, ons-uk-refresh, statscan-canada-refresh]
     if: >-
@@ -336,24 +283,3 @@ jobs:
         if: always()
         run: |
           echo "Score history is saved after the scheduled macro and national-data analyzers complete." >> "$GITHUB_STEP_SUMMARY"
-
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Inspect official Swiss statistical dataflows
-        run: |
-          set -euo pipefail
-          URL="https://disseminate.stats.swiss/rest/dataflow/CH1/all?detail=allstubs"
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 240 "$URL" -o swiss-dataflows.xml
-          echo "Swiss FSO/Stats Explorer dataflow matches:"
-          grep -i -E -B 2 -A 3 "consumer price|unemployment|labour market|labor market" swiss-dataflows.xml | head -n 120 || true
-          echo "Downloaded metadata bytes: $(wc -c < swiss-dataflows.xml)"
-      - name: Publish Swiss provider discovery summary
-        if: always()
-        run: |
-          {
-            echo "## Swiss Federal Statistical Office API discovery"
-            echo "- Inspected the official Swiss Stats Explorer SDMX dataflow catalogue for CPI and labour-market series."
-            echo "- No CHF score changes are made by this discovery job."
-          } >> "$GITHUB_STEP_SUMMARY"
