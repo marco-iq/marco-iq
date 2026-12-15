@@ -111,14 +111,16 @@ jobs:
           if zipfile.is_zipfile(path):
               with zipfile.ZipFile(path) as z:
                   print("CPI archive files:", z.namelist()[:10])
-                  for name in z.namelist()[:3]:
-                      if name.lower().endswith(".csv"):
-                          data = z.read(name).decode("cp932", errors="replace")
-                          print("CPI CSV sample", name, data.splitlines()[:8])
+                  candidates = [(name, z.read(name).decode("cp932", errors="replace")) for name in z.namelist() if name.lower().endswith(".csv")]
           else:
               with open(path, "rb") as f:
-                  raw = f.read(5000)
-              print("CPI raw sample:", raw[:500])
+                  cpi_text = f.read().decode("cp932", errors="replace")
+              candidates = [("direct-csv", cpi_text)]
+          for name, data in candidates[:3]:
+              lines = data.splitlines()
+              print("CPI CSV sample", name, lines[:12])
+              print("CPI latest rows", lines[-12:])
+              print("CPI all-items rows", [line for line in lines if "All items" in line or "総合" in line][-12:])
           with open("japan-unemployment.json", encoding="utf-8") as f:
               payload = json.load(f)
           root = payload.get("GET_STATS", {}).get("STATISTICAL_DATA", {})
