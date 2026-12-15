@@ -645,7 +645,7 @@ def ingest_ons():
         return {"currency": "GBP", "provider": "UK Office for National Statistics",
                 "saved_or_updated": saved, "results": results, "fetched_at": fetched_at,
                 "score_updates": False,
-                "note": "Official published CPI inflation and unemployment are stored as macro evidence. GBP score integration remains separate until a validated national-data analyzer is added."}
+                "note": "Official ONS CPI inflation and unemployment are stored as macro evidence. The separate /data/analyze/ons endpoint updates GBP fundamentals and inflation after the import succeeds."}
     except httpx.HTTPStatusError as exc:
         raise HTTPException(502, "ONS rejected a data request: " + str(exc.response.status_code))
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
