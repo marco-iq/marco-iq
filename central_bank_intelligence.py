@@ -530,19 +530,19 @@ def build_router(engine, db_context, require_admin):
                 # Require an unambiguous action phrase in the official headline,
                 # the same action in extracted official text, and a parsed new rate.
                 hike_title = re.search(
-                    r"\\b(?:raises?|increases?)\\s+(?:the\\s+)?(?:policy|cash|official cash|target|interest)\\s+rate\\b|\\brate hike\\b|\\bhikes? rates\\b",
+                    r"\b(?:raises?|increases?)\s+(?:the\s+)?(?:policy|cash|official cash|target|interest)\s+rate\b|\brate hike\b|\bhikes? rates\b",
                     title, re.I)
                 cut_title = re.search(
-                    r"\\b(?:cuts?|lowers?|reduces?)\\s+(?:the\\s+)?(?:policy|cash|official cash|target|interest)\\s+rate\\b|\\brate cut\\b|\\bcuts? rates\\b",
+                    r"\b(?:cuts?|lowers?|reduces?)\s+(?:the\s+)?(?:policy|cash|official cash|target|interest)\s+rate\b|\brate cut\b|\bcuts? rates\b",
                     title, re.I)
                 decision = "hike" if hike_title and row["decision"] == "hike" else (
                     "cut" if cut_title and row["decision"] == "cut" else None)
                 if not decision or (row["policy_rate"] is None and not row["policy_rate_range"]):
                     continue
                 body_action = (
-                    re.search(r"\\b(?:raise|raises|raised|increase|increases|increased)\\b[^.]{0,180}\\b(?:policy|cash|official cash|target|interest) rate\\b", body, re.I)
+                    re.search(r"\b(?:raise|raises|raised|increase|increases|increased)\b[^.]{0,180}\b(?:policy|cash|official cash|target|interest) rate\b", body, re.I)
                     if decision == "hike" else
-                    re.search(r"\\b(?:cut|cuts|cutting|lower|lowers|lowered|reduce|reduces|reduced)\\b[^.]{0,180}\\b(?:policy|cash|official cash|target|interest) rate\\b", body, re.I)
+                    re.search(r"\b(?:cut|cuts|cutting|lower|lowers|lowered|reduce|reduces|reduced)\b[^.]{0,180}\b(?:policy|cash|official cash|target|interest) rate\b", body, re.I)
                 )
                 if not body_action:
                     continue
@@ -556,6 +556,9 @@ def build_router(engine, db_context, require_admin):
 
             applied = []
             for currency, (row, decision) in newest.items():
+                published = _published_date(row["published_at"])
+                if not published:
+                    continue
                 score = 1.0 if decision == "hike" else -1.0
                 applied_at = now.isoformat()
                 explanation = (
