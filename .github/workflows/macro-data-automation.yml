@@ -39,7 +39,7 @@ jobs:
             if curl --fail --silent --show-error --max-time 30 "$API_URL/health" -o health.json &&
                curl --fail --silent --show-error --max-time 30 "$API_URL/data/national/catalog" -o national-catalog.json; then
               if jq -e '.live_data_connected == true' health.json >/dev/null &&
-                 jq -e '([.available[].currency] | index("GBP") != null) and ([.available[].currency] | index("CAD") != null) and ([.available[].currency] | index("CHF") != null) and ([.available[].currency] | index("AUD") != null) and ([.available[].currency] | index("JPY") != null) and ([.available[].currency] | index("NZD") != null)' national-catalog.json >/dev/null; then
+                 jq -e '([.available[].currency] | index("GBP") != null) and ([.available[].currency] | index("CAD") != null) and ([.available[].currency] | index("CHF") != null) and ([.available[].currency] | index("AUD") != null) and ([.available[].currency] | index("JPY") != null) and ([.available[].currency] | index("NZD") != null) and ([.available[].currency] | index("NZD") != null)' national-catalog.json >/dev/null; then
                 echo "Latest backend is live and GBP/CAD/CHF/AUD connectors are deployed."
                 exit 0
               fi
