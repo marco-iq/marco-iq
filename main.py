@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import hmac
 import csv
 import json
+import re
 import os
 
 import httpx
