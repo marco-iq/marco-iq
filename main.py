@@ -1,5 +1,6 @@
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+from io import BytesIO
 from contextlib import contextmanager
 import hmac
 import json
@@ -654,6 +655,90 @@ def ingest_ons():
         raise HTTPException(502, f"ONS data ingestion failed ({type(exc).__name__}): {str(exc)[:240]}")
 
 
+@app.post("/data/ingest/fso-ch", dependencies=[Depends(require_admin)])
+def ingest_fso_ch():
+    """Import Swiss FSO monthly CPI and quarterly ILO unemployment observations."""
+    from openpyxl import load_workbook
+
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    unemployment_url = "https://dam-api.bfs.admin.ch/hub/api/dam/assets/36891043/master"
+    cpi_url = "https://dam-api.bfs.admin.ch/hub/api/dam/assets/37071044/master"
+    try:
+        with httpx.Client(timeout=httpx.Timeout(90.0, connect=20.0),
+                          headers={"User-Agent": "MarcoIQ/1.0", "Accept": "*/*"}) as client:
+            unemployment_response = client.get(unemployment_url)
+            unemployment_response.raise_for_status()
+            unemployment_payload = unemployment_response.json()
+            cpi_response = client.get(cpi_url)
+            cpi_response.raise_for_status()
+
+        unemployment_rows = []
+        for point in unemployment_payload.get("data", []):
+            if point.get("category") != "seasonallyAdjustedValues":
+                continue
+            try:
+                period = datetime.strptime(point.get("date", ""), "%d.%m.%Y").date().isoformat()
+                value = float(point.get("value"))
+            except (TypeError, ValueError):
+                continue
+            unemployment_rows.append((period, value))
+        unemployment_rows = sorted(unemployment_rows)[-60:]
+
+        workbook = load_workbook(BytesIO(cpi_response.content), read_only=True, data_only=True)
+        if "Index_m" not in workbook.sheetnames:
+            raise ValueError("Swiss FSO CPI workbook is missing its Index_m sheet")
+        sheet = workbook["Index_m"]
+        cpi_rows = []
+        for row in sheet.iter_rows(min_row=5, values_only=True):
+            if len(row) < 15 or not isinstance(row[0], datetime):
+                continue
+            try:
+                period = row[0].date().isoformat()
+                value = float(row[14])
+            except (TypeError, ValueError):
+                continue
+            cpi_rows.append((period, value))
+        workbook.close()
+        cpi_rows = sorted(cpi_rows)[-120:]
+
+        if not unemployment_rows or not cpi_rows:
+            raise ValueError("Swiss FSO returned no usable CPI or seasonally adjusted unemployment observations")
+
+        saved = 0
+        results = []
+        with db() as conn:
+            for indicator, rows, units, frequency, source, source_url in [
+                ("unemployment_rate", unemployment_rows, "Percent", "Quarterly",
+                 "Swiss FSO ILO unemployment (seasonally adjusted)", unemployment_url),
+                ("inflation", cpi_rows, "Percent year over year", "Monthly",
+                 "Swiss FSO CPI (annual change)", cpi_url),
+            ]:
+                for period, value in rows:
+                    conn.execute(text("""INSERT INTO macro_observations
+                        (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
+                        VALUES('CHF',:indicator,:date,:value,:units,:frequency,:source,:url,:fetched)
+                        ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
+                        value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""), {
+                        "indicator": indicator, "date": period, "value": value,
+                        "units": units, "frequency": frequency, "source": source,
+                        "url": source_url, "fetched": fetched_at})
+                saved += len(rows)
+                results.append({"indicator": indicator, "status": "ok",
+                                "saved_or_updated": len(rows),
+                                "latest_observation": rows[-1][0],
+                                "latest_value": rows[-1][1], "frequency": frequency})
+        return {"currency": "CHF", "provider": "Swiss Federal Statistical Office",
+                "saved_or_updated": saved, "results": results, "fetched_at": fetched_at,
+                "score_updates": True,
+                "note": "Monthly CPI year-over-year change comes from the FSO Index_m workbook; unemployment is the seasonally adjusted ILO quarterly series. A separate CHF analyzer combines these with annual World Bank GDP."}
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, "Swiss FSO rejected a data request: " + str(exc.response.status_code))
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(502, "Swiss FSO data ingestion failed: " + str(exc))
+    except Exception as exc:
+        raise HTTPException(502, f"Swiss FSO data ingestion failed ({type(exc).__name__}): {str(exc)[:240]}")
+
+
 @app.post("/data/analyze/ons", dependencies=[Depends(require_admin)])
 def analyze_ons():
     """Update GBP fundamentals and inflation pillars from official ONS data."""
@@ -725,6 +810,79 @@ def analyze_ons():
                 "inflation_yoy":latest_inflation,"inflation_momentum_pp":momentum,
                 "explanation":explanation,
                 "warning":"Provisional rules-based score. GDP is annual World Bank data; this is not a full BoE expectations or yield-spread model."}
+
+
+@app.post("/data/analyze/fso-ch", dependencies=[Depends(require_admin)])
+def analyze_fso_ch():
+    """Update CHF fundamentals and inflation pillars from official Swiss FSO data."""
+    with db() as conn:
+        unemployment = conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='CHF' AND indicator='unemployment_rate'
+              AND source='Swiss FSO ILO unemployment (seasonally adjusted)'
+            ORDER BY observation_date DESC LIMIT 3""")).mappings().all()
+        inflation = conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='CHF' AND indicator='inflation'
+              AND source='Swiss FSO CPI (annual change)'
+            ORDER BY observation_date DESC LIMIT 4""")).mappings().all()
+        gdp = conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='CHF' AND indicator='gdp_growth' AND source='World Bank WDI'
+            ORDER BY observation_date DESC LIMIT 1""")).mappings().first()
+        if len(unemployment) < 2 or not inflation or not gdp:
+            return {"currency":"CHF","status":"insufficient_data",
+                    "requirements":{"quarterly_unemployment_observations":2,
+                                    "monthly_cpi_inflation_observations":1,
+                                    "worldbank_gdp_observation":True},
+                    "available":{"unemployment":len(unemployment),
+                                 "inflation":len(inflation),"gdp":bool(gdp)},
+                    "score_updates":False}
+        latest_u=float(unemployment[0]["value"])
+        prior_u=float(unemployment[1]["value"])
+        delta_u=latest_u-prior_u
+        unemployment_signal=(2.0 if delta_u <= -0.5 else
+                             1.0 if delta_u <= -0.2 else
+                             -2.0 if delta_u >= 0.5 else
+                             -1.0 if delta_u >= 0.2 else 0.0)
+        gdp_value=float(gdp["value"])
+        gdp_signal=_growth_signal(gdp_value)
+        fundamentals=round((unemployment_signal+gdp_signal)/2.0,2)
+        latest_inflation=float(inflation[0]["value"])
+        # SNB price stability is defined as CPI inflation below 2% year over year.
+        inflation_signal=(2.0 if latest_inflation >= 3.0 else
+                          1.0 if latest_inflation >= 2.0 else
+                          0.0 if latest_inflation >= 0.0 else
+                          -1.0 if latest_inflation >= -0.5 else -2.0)
+        prior_inflation=float(inflation[1]["value"]) if len(inflation)>=2 else None
+        momentum=latest_inflation-prior_inflation if prior_inflation is not None else None
+        score_row=conn.execute(text("SELECT pillars FROM scores WHERE currency='CHF'")).mappings().first()
+        pillars=json.loads(score_row["pillars"]) if score_row else {k:0 for k in PILLARS}
+        previous=weighted(pillars)
+        pillars["fundamentals"]=fundamentals
+        pillars["inflation"]=inflation_signal
+        now=datetime.now(timezone.utc).isoformat()
+        explanation=(
+            "Provisional CHF national-data assessment. "
+            f"Fundamentals combine annual World Bank GDP growth ({gdp_value:.2f}% in {gdp['observation_date'][:4]}, "
+            f"signal {gdp_signal:+.1f}) and quarterly Swiss ILO unemployment "
+            f"({latest_u:.2f}% versus {prior_u:.2f}%, signal {unemployment_signal:+.1f}). "
+            f"Swiss CPI inflation is {latest_inflation:.2f}% y/y; policy-pressure signal "
+            f"{inflation_signal:+.1f} relative to the SNB's below-2% price-stability definition. "
+            + (f"Inflation changed {momentum:+.2f} percentage points from the prior month. "
+               if momentum is not None else "")
+            + "GDP remains annual and delayed; unemployment is quarterly. CHF yields and SNB guidance "
+              "are assessed separately."
+        )
+        conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+            updated_at=:updated,explanation=:explanation WHERE currency='CHF'"""),{
+            "pillars":json.dumps(pillars),"previous":previous,"updated":now,
+            "explanation":explanation})
+        return {"currency":"CHF","status":"updated",
+                "fundamentals_score":fundamentals,"inflation_score":inflation_signal,
+                "previous_total_score":previous,"new_total_score":weighted(pillars),
+                "stance":stance(weighted(pillars)),
+                "signals":{"gdp_growth":gdp_signal,"unemployment_change":unemployment_signal},
+                "inflation_yoy":latest_inflation,"inflation_momentum_pp":momentum,
+                "explanation":explanation,
+                "warning":"Provisional rules-based score. GDP is annual World Bank data; unemployment is quarterly; this is not a complete SNB expectations or yield-spread model."}
 
 
 @app.post("/data/analyze/statcan", dependencies=[Depends(require_admin)])
@@ -825,14 +983,20 @@ def national_data_catalog():
             "derived_series": ["inflation (year-over-year CPI index calculation)"],
             "score_updates": True,
             "score_update_method": "Separate /data/analyze/statcan endpoint updates CAD fundamentals and inflation pillars after sufficient observations are present.",
+        }, {
+            "currency": "CHF", "provider": "Swiss Federal Statistical Office", "geography": "Switzerland",
+            "series": [{"asset_id": "37071044", "indicator": "inflation", "frequency": "Monthly", "units": "Percent year over year"},
+                       {"asset_id": "36891043", "indicator": "unemployment_rate", "frequency": "Quarterly", "units": "Percent, seasonally adjusted"}],
+            "api": "https://dam-api.bfs.admin.ch/hub/api/dam/assets/{asset_id}/master",
+            "score_updates": True,
+            "score_update_method": "Separate /data/analyze/fso-ch endpoint updates CHF fundamentals and inflation from official FSO CPI and ILO unemployment data plus annual World Bank GDP.",
         }],
         "planned": [
-            {"currency": "CHF", "provider": "Swiss Federal Statistical Office / SNB"},
             {"currency": "JPY", "provider": "Statistics Bureau of Japan / e-Stat"},
             {"currency": "AUD", "provider": "Australian Bureau of Statistics"},
             {"currency": "NZD", "provider": "Stats NZ"},
         ],
-        "note": "Eurostat observations are evidence-only. ONS and Statistics Canada observations feed separate provisional GBP/CAD analyzers. Other planned providers are not yet ingested.",
+        "note": "Eurostat observations are evidence-only. ONS, Statistics Canada and Swiss FSO observations feed separate provisional GBP/CAD/CHF analyzers. JPY, AUD and NZD national-provider integrations remain planned.",
     }
 
 
