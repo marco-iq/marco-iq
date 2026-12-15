@@ -133,3 +133,34 @@ jobs:
                   pass
           print("Japan unemployment latest:", sorted(values)[-8:])
           PY
+
+  statsnz-download-discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Find latest official CPI and labour-market CSV downloads
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 180 \
+            "https://www.stats.govt.nz/large-datasets/csv-files-for-download/" -o statsnz-csv-page.html
+          python - <<'PY'
+          from html.parser import HTMLParser
+          class Links(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.links=[]; self.href=None; self.text=[]
+              def handle_starttag(self, tag, attrs):
+                  if tag == "a":
+                      self.href = dict(attrs).get("href"); self.text=[]
+              def handle_data(self, data):
+                  if self.href is not None: self.text.append(data.strip())
+              def handle_endtag(self, tag):
+                  if tag == "a" and self.href is not None:
+                      label = " ".join(x for x in self.text if x)
+                      if "consumers price index" in label.lower() or "labour market statistics" in label.lower():
+                          self.links.append((label,self.href))
+                      self.href=None; self.text=[]
+          p=Links()
+          p.feed(open("statsnz-csv-page.html",encoding="utf-8").read())
+          for label,url in p.links:
+              print("STATNZ",label,"=>",url)
+          PY
