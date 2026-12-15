@@ -46,7 +46,7 @@ textarea{width:100%;min-height:76px}
 </div>
 <div class="notice"><b>Data integrity:</b> Scores start neutral. This workspace does not claim to have live economic data. Enter verified releases and analysis, or connect the backend to trusted data providers before using scores for trading decisions.</div>
 <div class="tabs">
-<button class="tab active" data-tab="overview">Overview</button><button class="tab" data-tab="currencies">Currency scorecard</button><button class="tab" data-tab="pairs">28 FX pairs</button><button class="tab" data-tab="events">Events & evidence</button><button class="tab" data-tab="method">Methodology</button>
+<button class="tab active" data-tab="overview">Overview</button><button class="tab" data-tab="currencies">Currency scorecard</button><button class="tab" data-tab="pairs">28 FX pairs</button><button class="tab" data-tab="events">Events & evidence</button><button class="tab" data-tab="institutional">Institutional review</button><button class="tab" data-tab="method">Methodology</button>
 </div>
 <section id="overview" class="view">
 <div class="grid2">
@@ -67,6 +67,29 @@ textarea{width:100%;min-height:76px}
 <button class="primary" type="submit">Save evidence record</button></form></div>
 <div class="panel"><h2>Evidence register</h2><div id="eventList" class="small">No evidence records yet.</div><div class="actions"><button id="exportEvents">Export evidence CSV</button><button id="clearEvents">Clear evidence</button></div></div>
 </div></section>
+<section id="institutional" class="view hidden">
+ <div class="panel">
+  <h2>Institutional weekly review <span class="pill" id="reviewStatus">Loading snapshot…</span></h2>
+  <p class="small" id="reviewAsOf">Source-backed weekly intelligence snapshot</p>
+  <div class="notice" id="qualificationRule"></div>
+  <h3>Central-bank policy monitor</h3>
+  <div class="scroll"><table><thead><tr><th>Currency</th><th>Central bank</th><th>Latest rate</th><th>Decision / catalyst</th><th>Tone</th></tr></thead><tbody id="policyRows"></tbody></table></div>
+  <h3 style="margin-top:18px">Latest macro developments</h3>
+  <div class="scroll"><table><thead><tr><th>Currency</th><th>Date</th><th>Release</th><th>Result</th><th>Institutional interpretation</th></tr></thead><tbody id="macroRows"></tbody></table></div>
+  <h3 style="margin-top:18px">Exogenous risk monitor</h3><div id="exoRows" class="small"></div>
+ </div>
+ <div class="panel" style="margin-top:14px">
+  <h2>21 non-USD cross bias matrix</h2>
+  <p class="small">Macro-only relative ranking from the connected Marco IQ currency scores. Every row remains AMBER/watchlist until COT, volatility and chart structure confirm the direction.</p>
+  <div class="scroll"><table><thead><tr><th>Rank</th><th>Cross</th><th>Base − quote</th><th>Macro direction</th><th>Qualification</th><th>Conviction</th></tr></thead><tbody id="crossMatrixRows"></tbody></table></div>
+  <p class="small" id="crossMatrixNote"></p>
+ </div>
+ <div class="grid2" style="margin-top:14px">
+  <div class="panel"><h3>COT positioning</h3><p class="small" id="cotStatus"></p><ul id="cotMissing" class="small"></ul></div>
+  <div class="panel"><h3>Volatility & chart confirmation</h3><p class="small" id="volStatus"></p><p class="small">ATR, realized volatility, implied volatility and trending/mean-reverting classification are not promoted as available until validated market-price and options feeds are connected.</p></div>
+ </div>
+ <div class="notice">Data integrity gate: pending, missing or stale evidence cannot produce a GREEN trade. The dashboard must show source timestamps and distinguish measured data from estimates.</div>
+</section>
 <section id="method" class="view hidden"><div class="panel"><h2>Institutional scoring framework</h2><div class="grid2">
 <div><h3>Weighted pillars</h3><table><tbody><tr><td>Economic fundamentals</td><td>30%</td></tr><tr><td>Central-bank policy</td><td>25%</td></tr><tr><td>Interest rates and yields</td><td>20%</td></tr><tr><td>Inflation and employment momentum</td><td>15%</td></tr><tr><td>Geopolitics and risk sentiment</td><td>10%</td></tr></tbody></table></div>
 <div><h3>Score interpretation</h3><table><tbody><tr><td>+3 to +5</td><td class="bull">Strong bullish</td></tr><tr><td>+1 to +2.99</td><td class="bull">Bullish</td></tr><tr><td>-0.99 to +0.99</td><td class="neutral">Neutral</td></tr><tr><td>-1 to -2.99</td><td class="bear">Bearish</td></tr><tr><td>-3 to -5</td><td class="bear">Strong bearish</td></tr></tbody></table></div></div>
@@ -117,6 +140,35 @@ function renderPairs(){
  let arr=(pairData.length?pairData.map(x=>({p:x.pair,b:Number(x.base_score),q:Number(x.quote_score),s:Number(x.relative_score),outlook:x.outlook})):pairs.map(p=>({p,b:score(p.slice(0,3)),q:score(p.slice(3)),s:score(p.slice(0,3))-score(p.slice(3)),outlook:stance(score(p.slice(0,3))-score(p.slice(3)))}))).filter(x=>(x.p.includes(q))&&(f==='all'||(f==='bull'?String(x.outlook).includes('bullish'):f==='bear'?String(x.outlook).includes('bearish'):String(x.outlook)==='neutral'))).sort((a,b)=>b.s-a.s);
  $('pairRows').innerHTML=arr.map(x=>`<tr><td><b>${x.p}</b></td><td>${fmt(x.b)}</td><td>${fmt(x.q)}</td><td class="score ${cls(x.s)}">${fmt(x.s)}</td><td>${x.outlook||stance(x.s)}</td><td>${$('pairHorizon').value}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">No matching pairs</td></tr>';
 }
+let institutionalReview=null;
+async function loadInstitutionalReview(){
+ try{
+  const r=await fetch('./institutional-review.json?build=20261215',{cache:'no-store'});
+  if(!r.ok)throw new Error('Snapshot HTTP '+r.status);
+  institutionalReview=await r.json();
+  renderInstitutionalReview();
+ }catch(err){
+  $('reviewStatus').textContent='Snapshot unavailable';
+  $('reviewAsOf').textContent=err.message;
+ }
+}
+function renderInstitutionalReview(){
+ if(!institutionalReview)return;
+ const d=institutionalReview;
+ $('reviewStatus').textContent='Partial • verified snapshot';
+ $('reviewAsOf').textContent='As of '+d.as_of+' • '+d.period;
+ $('qualificationRule').textContent=d.qualification.rule+' '+d.qualification.current;
+ $('policyRows').innerHTML=Object.entries(d.policy).map(([c,x])=>'<tr><td><b>'+c+'</b></td><td>'+escapeHtml(x.bank)+'</td><td>'+escapeHtml(x.rate)+'</td><td>'+escapeHtml(x.decision)+' • '+escapeHtml(x.vote)+'</td><td>'+escapeHtml(x.tone)+'</td></tr>').join('');
+ $('macroRows').innerHTML=d.macro_events.map(x=>'<tr><td><b>'+x.currency+'</b></td><td>'+x.date+'</td><td>'+escapeHtml(x.event)+'</td><td>'+escapeHtml(x.result)+'</td><td>'+escapeHtml(x.interpretation)+'</td></tr>').join('');
+ $('exoRows').innerHTML=d.exogenous.map(x=>'<div style="padding:8px 0;border-bottom:1px solid var(--line)"><b>'+escapeHtml(x.topic)+':</b> '+escapeHtml(x.detail)+'</div>').join('');
+ const all=(pairData.length?pairData.map(x=>({pair:x.pair,score:Number(x.relative_score)}):pairs.map(p=>({pair:p,score:score(p.slice(0,3))-score(p.slice(3))})));
+ const crosses=all.filter(x=>!x.pair.includes('USD')).sort((a,b)=>Math.abs(b.score)-Math.abs(a.score));
+ $('crossMatrixRows').innerHTML=crosses.map((x,i)=>'<tr><td>'+(i+1)+'</td><td><b>'+x.pair+'</b></td><td class="score '+cls(x.score)+'">'+fmt(x.score)+'</td><td>'+ (x.score>0?'Long '+x.pair:x.score<0?'Short '+x.pair:'Neutral') +'</td><td><span class="pill">AMBER • confirmation pending</span></td><td>Not scored</td></tr>').join('');
+ $('crossMatrixNote').textContent='21 crosses ranked by absolute macro score spread. Scores are relative only; they are not a substitute for endogenous/exogenous decomposition, COT confirmation, volatility or chart structure.';
+ $('cotStatus').textContent='Provider: '+d.cot.provider+'. Report date: '+d.cot.report_date+'. '+d.cot.status+' '+d.cot.method_note;
+ $('cotMissing').innerHTML=d.cot.missing.map(x=>'<li>'+escapeHtml(x)+'</li>').join('');
+ $('volStatus').textContent=d.volatility.status+'. Missing: '+d.volatility.missing.join('; ')+'.';
+}
 function renderEvents(){
  $('eventList').innerHTML=events.length?events.slice().reverse().map(e=>`<div style="border-bottom:1px solid var(--line);padding:9px 0"><b>${e.currency} • ${escapeHtml(e.title)}</b><div>${e.date||'Date not set'} • ${e.pillar} • impact ${e.impact}</div><div>${escapeHtml(e.details||'No notes')}</div>${e.source?`<a href="${escapeAttr(e.source)}" target="_blank" rel="noopener">Source</a>`:''}</div>`).join(''):'No evidence records yet.';
 }
@@ -135,5 +187,6 @@ $('exportEvents').onclick=()=>{let keys=['currency','title','date','details','so
 $('connectApi').onclick=async()=>{const candidate=$('apiBase').value.trim().replace(/\/$/,'');if(candidate&&!/^https?:\/\//i.test(candidate)){alert('Enter a full backend URL beginning with https://');return;}API_BASE=candidate;localStorage.setItem('marcoApiBase',API_BASE);sessionStorage.setItem('marcoAdminKey',$('adminKey').value.trim());if(API_BASE){const ok=await loadFromBackend();if(!ok)alert('Could not connect. Check the backend URL, deployment status and CORS settings.');}else{setStatus('Local workspace • Backend disconnected');}};
 setApiInput();
 render();
+loadInstitutionalReview();
 if(API_BASE)loadFromBackend();
 </script></body></html>
