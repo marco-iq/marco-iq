@@ -595,8 +595,11 @@ def _ons_period_date(label):
 
 
 @app.post("/data/ingest/ons", dependencies=[Depends(require_admin)])
-def ingest_ons():
-    """Import published UK CPI inflation and unemployment headline series from ONS."""
+def ingest_ons(series_name: str | None = None):
+    """Import one or both published UK CPI inflation and unemployment series from ONS."""
+    if series_name and series_name not in ONS_SERIES:
+        raise HTTPException(400, "Unsupported ONS series name")
+    series_to_fetch = {series_name: ONS_SERIES[series_name]} if series_name else ONS_SERIES
     base = "https://api.beta.ons.gov.uk/v1/data"
     fetched_at = datetime.now(timezone.utc).isoformat()
     results = []
@@ -604,7 +607,7 @@ def ingest_ons():
     try:
         with httpx.Client(timeout=httpx.Timeout(40.0, connect=12.0),
                           headers={"User-Agent": "MarcoIQ/1.0", "Accept": "application/json"}) as client:
-            for indicator, spec in ONS_SERIES.items():
+            for indicator, spec in series_to_fetch.items():
                 response = client.get(base, params={"uri": spec["uri"]})
                 response.raise_for_status()
                 payload = response.json()
