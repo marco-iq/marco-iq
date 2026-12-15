@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: marco-iq-macro-data
+  group: marco-iq-score-automation
   cancel-in-progress: false
 
 jobs:
@@ -52,16 +52,6 @@ jobs:
               -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
             echo
           done
-
-      - name: Save daily currency score history
-        env:
-          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
-          API_URL: https://marco-iq.onrender.com
-        run: |
-          set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 180 \
-            -X POST "$API_URL/scores/snapshot" \
-            -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
 
       - name: Publish USD refresh summary
         if: always()
@@ -105,7 +95,12 @@ jobs:
 
 
   ons-uk-refresh:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.schedule == '17 6 * * *' || github.event.schedule == '37 6 * * 0'
+    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline]
+    if: >-
+      always() &&
+      needs.fred-refresh-and-analysis.result == 'success' &&
+      (needs.worldbank-weekly-baseline.result == 'success' ||
+       (github.event_name == 'schedule' && github.event.schedule == '17 6 * * *'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -166,7 +161,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   statscan-canada-refresh:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.schedule == '17 6 * * *' || github.event.schedule == '37 6 * * 0'
+    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline]
+    if: >-
+      always() &&
+      needs.fred-refresh-and-analysis.result == 'success' &&
+      (needs.worldbank-weekly-baseline.result == 'success' ||
+       (github.event_name == 'schedule' && github.event.schedule == '17 6 * * *'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -249,16 +249,6 @@ jobs:
             -X POST "$API_URL/data/analyze/worldbank" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
 
-      - name: Save daily currency score history after weekly baseline
-        env:
-          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
-          API_URL: https://marco-iq.onrender.com
-        run: |
-          set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 180 \
-            -X POST "$API_URL/scores/snapshot" \
-            -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
-
       - name: Publish weekly baseline summary
         if: always()
         run: |
@@ -306,3 +296,29 @@ jobs:
             echo "- Inspected the public CPI_Q and LF dataflows to identify the exact headline CPI and unemployment series."
             echo "- No AUD scoring is changed by this discovery job."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  score-history-after-national-analysis:
+    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline, ons-uk-refresh, statscan-canada-refresh]
+    if: >-
+      always() &&
+      (needs.fred-refresh-and-analysis.result == 'success' ||
+       needs.worldbank-weekly-baseline.result == 'success' ||
+       needs.ons-uk-refresh.result == 'success' ||
+       needs.statscan-canada-refresh.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Save final daily currency score history
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
+          set -o pipefail
+          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 180 \
+            -X POST "$API_URL/scores/snapshot" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
+      - name: Publish final score-history summary
+        if: always()
+        run: |
+          echo "Score history is saved after the scheduled macro and national-data analyzers complete." >> "$GITHUB_STEP_SUMMARY"
