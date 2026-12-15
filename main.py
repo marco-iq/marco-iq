@@ -540,6 +540,7 @@ def ingest_statcan(latest_n: int = 36):
                         ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
                         value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""), {
                         "date": period, "value": value,
+                        "units": "Percent year over year",
                         "url": "https://www.statcan.gc.ca/en/developers/wds",
                         "fetched": fetched_at})
             saved += len(derived)
