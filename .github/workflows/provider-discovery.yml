@@ -166,3 +166,45 @@ jobs:
           for label,url in p.links:
               print("STATNZ",label,"=>",url)
           PY
+
+  statsnz-indicator-page-discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Inspect public Stats NZ CPI and unemployment indicator pages
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 180 \
+            "https://www.stats.govt.nz/indicators/consumers-price-index-cpi/" -o statsnz-cpi.html
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 180 \
+            "https://www.stats.govt.nz/indicators/unemployment-rate/" -o statsnz-unemployment.html
+          python - <<'PY'
+          from html.parser import HTMLParser
+          import re, os
+          class Page(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.links=[]; self.tables=[]; self.in_table=False; self.in_row=False; self.in_cell=False; self.cell=[]; self.row=[]
+              def handle_starttag(self, tag, attrs):
+                  a=dict(attrs)
+                  if tag=="a": self.links.append([a.get("href",""),""])
+                  if tag=="table": self.in_table=True
+                  if tag=="tr" and self.in_table: self.in_row=True; self.row=[]
+                  if tag in ("td","th") and self.in_row: self.in_cell=True; self.cell=[]
+              def handle_data(self,data):
+                  if self.links: self.links[-1][1] += " "+data.strip()
+                  if self.in_cell: self.cell.append(data.strip())
+              def handle_endtag(self,tag):
+                  if tag in ("td","th") and self.in_cell:
+                      self.row.append(" ".join(self.cell)); self.in_cell=False
+                  if tag=="tr" and self.in_row:
+                      self.tables.append(self.row); self.in_row=False
+                  if tag=="table": self.in_table=False
+          for name in ("statsnz-cpi.html","statsnz-unemployment.html"):
+              raw=open(name,encoding="utf-8",errors="replace").read()
+              p=Page(); p.feed(raw)
+              title=re.search(r"<title>(.*?)</title>",raw,re.I|re.S)
+              print("PAGE",name,"bytes",os.path.getsize(name),"title",title.group(1) if title else "")
+              print("CSV LINKS",[(h,t) for h,t in p.links if "csv" in (h+" "+t).lower()][:30])
+              print("LATEST TABLE ROWS",[r for r in p.tables if any(k in " ".join(r).lower() for k in ("sept-26","september 2026","5.7","3.7"))][-20:])
+              print("TEXT MATCHES",re.findall(r".{0,80}(?:September 2026|Sept-26|5\.7|3\.7).{0,100}",raw,re.I)[:15])
+          PY
