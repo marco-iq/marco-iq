@@ -15,46 +15,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Inspect ABS monthly and quarterly CPI and Labour Force series
+      - name: Verify exact national ABS CPI and unemployment series keys
         run: |
           set -euo pipefail
-          BASE="https://data.api.abs.gov.au/rest"
-          for dataset in CPI CPI_Q LF; do
-            if [ "$dataset" = "CPI_Q" ]; then PERIOD="2025-Q1"; else PERIOD="2025-01"; fi
-            echo "===== ABS dataset: $dataset ====="
-            curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 240 \
-              -H "Accept: application/vnd.sdmx.data+csv;labels=both" \
-              "$BASE/data/ABS,$dataset/all?startPeriod=$PERIOD&format=csv" -o "$dataset.csv"
-            head -n 1 "$dataset.csv"
-            echo "Rows: $(wc -l < "$dataset.csv")"
-            python - "$dataset" <<'PY'
-          import csv, sys
-          dataset = sys.argv[1]
-          with open(dataset + ".csv", newline="", encoding="utf-8-sig") as f:
-              rows = list(csv.DictReader(f))
-          if dataset == "CPI":
-              all_groups = [r for r in rows if "All groups" in r.get("INDEX: Index", "")]
-              monthly = [r for r in all_groups if r.get("FREQ: Frequency", "").startswith("M:")]
-              print("All-groups CPI index labels:", sorted({r.get("INDEX: Index", "") for r in all_groups})[:20])
-              print("All-groups CPI regions:", sorted({r.get("REGION: Region", "") for r in monthly})[:30])
-              print("All-groups CPI measures:", sorted({r.get("MEASURE: Measure", "") for r in monthly})[:20])
-              print("All-groups CPI adjustment types:", sorted({r.get("TSEST: Adjustment Type", "") for r in monthly}))
-              for r in monthly[:30]:
-                  print({k: r.get(k) for k in ("MEASURE: Measure","INDEX: Index","TSEST: Adjustment Type","REGION: Region","FREQ: Frequency","TIME_PERIOD: Time Period","OBS_VALUE","UNIT_MEASURE: Unit of Measure")})
-          elif dataset == "CPI_Q":
-              print("Quarterly CPI index labels:", sorted({r.get("INDEX: Index", "") for r in rows if "All groups" in r.get("INDEX: Index", "")})[:20])
-          else:
-              print("Available labour-force regions:", sorted({r.get("REGION: Region", "") for r in rows}))
-              for r in rows:
-                  if (r.get("MEASURE: Measure", "").startswith("M13:") and
-                      r.get("SEX: Sex", "").startswith("3:") and
-                      r.get("AGE: Age", "").startswith("1599:") and
-                      r.get("TSEST: Adjustment Type", "").startswith("20:") and
-                      r.get("REGION: Region", "").startswith("AUS:") and
-                      r.get("FREQ: Frequency", "").startswith("M:")):
-                      print({k: r.get(k) for k in ("MEASURE: Measure","SEX: Sex","AGE: Age","TSEST: Adjustment Type","REGION: Region","FREQ: Frequency","TIME_PERIOD: Time Period","OBS_VALUE")})
-          PY
-          done
+          BASE="https://data.api.abs.gov.au/rest/data/ABS"
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 180 \
+            -H "Accept: application/vnd.sdmx.data+csv;labels=both" \
+            "$BASE,CPI/3.10001.10.50.M?startPeriod=2025-01&format=csv" -o abs-cpi.csv
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 180 \
+            -H "Accept: application/vnd.sdmx.data+csv;labels=both" \
+            "$BASE,LF/M13.3.1599.20.AUS.M?startPeriod=2025-01&format=csv" -o abs-unemployment.csv
+          echo "Headline All Groups CPI:"
+          head -n 2 abs-cpi.csv
+          tail -n 3 abs-cpi.csv
+          echo "Australia-wide seasonally adjusted unemployment:"
+          head -n 2 abs-unemployment.csv
+          tail -n 3 abs-unemployment.csv
+
   swiss-dataflow-discovery:
     runs-on: ubuntu-latest
     timeout-minutes: 10
