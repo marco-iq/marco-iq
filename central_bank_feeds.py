@@ -77,7 +77,7 @@ def build_router(engine, db_context, require_admin):
     def list_central_bank_feeds():
         return {"feeds": [{"currency": cur, **cfg, "type": "official RSS/Atom"} for cur, cfg in CENTRAL_BANK_FEEDS.items()],
                 "count": len(CENTRAL_BANK_FEEDS),
-                "note": "Official publication feeds. Collection does not automatically interpret or score policy decisions."}
+                "note": "Official publication feeds. Most items remain evidence/review-only; narrowly gated, recent official rate hikes/cuts may be applied by the central-bank scoring workflow."}
 
     @router.post("/central-banks/ingest", dependencies=[Depends(require_admin)])
     def ingest_central_bank_feeds(currency: str | None = None):
