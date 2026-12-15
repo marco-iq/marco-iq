@@ -648,7 +648,8 @@ def national_data_catalog():
                        for vector_id, spec in STATCAN_VECTORS.items()],
             "api": "https://www150.statcan.gc.ca/t1/wds/rest/",
             "derived_series": ["inflation (year-over-year CPI index calculation)"],
-            "score_updates": False,
+            "score_updates": True,
+            "score_update_method": "Separate /data/analyze/statcan endpoint updates CAD fundamentals and inflation pillars after sufficient observations are present.",
         }],
         "planned": [
             {"currency": "GBP", "provider": "UK Office for National Statistics"},
@@ -657,7 +658,7 @@ def national_data_catalog():
             {"currency": "AUD", "provider": "Australian Bureau of Statistics"},
             {"currency": "NZD", "provider": "Stats NZ"},
         ],
-        "note": "Eurostat and Statistics Canada adapters are available. Planned providers are not yet ingested. National source observations are evidence only and do not automatically change currency scores.",
+        "note": "Eurostat observations are stored as evidence only. Statistics Canada observations feed a separate provisional CAD analyzer. Planned providers are not yet ingested.",
     }
 
 
