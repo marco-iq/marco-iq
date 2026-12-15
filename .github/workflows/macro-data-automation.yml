@@ -30,6 +30,26 @@ jobs:
         run: |
           test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
 
+      - name: Wait for latest deployed backend and national-data catalog
+        env:
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error --max-time 30 "$API_URL/health" -o health.json &&
+               curl --fail --silent --show-error --max-time 30 "$API_URL/data/national/catalog" -o national-catalog.json; then
+              if jq -e '.live_data_connected == true' health.json >/dev/null &&
+                 jq -e '([.available[].currency] | index("GBP") != null) and ([.available[].currency] | index("CAD") != null) and ([.available[].currency] | index("CHF") != null) and ([.available[].currency] | index("AUD") != null)' national-catalog.json >/dev/null; then
+                echo "Latest backend is live and GBP/CAD/CHF/AUD connectors are deployed."
+                exit 0
+              fi
+            fi
+            echo "Waiting for Render backend deployment (attempt $attempt/30)..."
+            sleep 10
+          done
+          echo "::error::Latest backend/catalog did not become ready within five minutes."
+          exit 1
+
       - name: Refresh FRED observations
         env:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
