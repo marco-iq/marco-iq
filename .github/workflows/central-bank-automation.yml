@@ -1,6 +1,11 @@
 name: Marco IQ Central Bank Automation
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "central_bank_intelligence.py"
+      - ".github/workflows/central-bank-automation.yml"
   schedule:
     - cron: "*/30 * * * *"
   workflow_dispatch:
