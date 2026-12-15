@@ -34,10 +34,8 @@ jobs:
               rows = list(csv.DictReader(f))
           if dataset in ("CPI", "CPI_Q"):
               for r in rows:
-                  if (r.get("INDEX: Index", "").startswith("10001: All groups CPI") and
-                      r.get("MEASURE: Measure", "").startswith("3: Percentage change from previous year") and
-                      r.get("TSEST: Adjustment Type", "").startswith("10:") and
-                      r.get("REGION: Region", "").startswith("50:") and
+                  if ("All groups CPI" in r.get("INDEX: Index", "") and
+                      r.get("REGION: Region", "").startswith("AUS:") and
                       r.get("FREQ: Frequency", "").startswith("M:")):
                       print({k: r.get(k) for k in ("MEASURE: Measure","INDEX: Index","TSEST: Adjustment Type","REGION: Region","FREQ: Frequency","TIME_PERIOD: Time Period","OBS_VALUE","UNIT_MEASURE: Unit of Measure")})
           else:
@@ -47,7 +45,7 @@ jobs:
                       r.get("SEX: Sex", "").startswith("3:") and
                       r.get("AGE: Age", "").startswith("1599:") and
                       r.get("TSEST: Adjustment Type", "").startswith("20:") and
-                      "Australia" in r.get("REGION: Region", "") and
+                      r.get("REGION: Region", "").startswith("AUS:") and
                       r.get("FREQ: Frequency", "").startswith("M:")):
                       print({k: r.get(k) for k in ("MEASURE: Measure","SEX: Sex","AGE: Age","TSEST: Adjustment Type","REGION: Region","FREQ: Frequency","TIME_PERIOD: Time Period","OBS_VALUE")})
           PY
