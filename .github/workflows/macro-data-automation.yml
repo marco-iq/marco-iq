@@ -1,6 +1,11 @@
 name: Marco IQ Macro Data Automation
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "main.py"
+      - ".github/workflows/macro-data-automation.yml"
   schedule:
     - cron: "17 6 * * *"
     - cron: "37 6 * * 0"
@@ -15,7 +20,7 @@ concurrency:
 
 jobs:
   fred-refresh-and-analysis:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 6 * * *' || github.event.schedule == '37 6 * * 0'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.schedule == '17 6 * * *' || github.event.schedule == '37 6 * * 0'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
