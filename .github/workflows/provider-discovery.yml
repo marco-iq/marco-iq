@@ -285,3 +285,33 @@ jobs:
               print(label,"size",payload.get("size"),"values",len(values),
                     "time_periods",sorted(times.keys())[-5:] if isinstance(times,dict) else times)
           PY
+
+  eurostat-hicp-v2-discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify new ECOICOP v2 monthly HICP series
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, urllib.parse, urllib.request
+          base="https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr?"
+          tests=[
+            {"freq":"M","unit":"RCH_A","coicop18":"CP00","geo":"EA21"},
+            {"freq":"M","unit":"RCH_A","coicop18":"TOTAL","geo":"EA21"},
+            {"freq":"M","geo":"EA21"},
+          ]
+          for filters in tests:
+              params={"lang":"en","format":"JSON","lastTimePeriod":"12",**filters}
+              url=base+urllib.parse.urlencode(params)
+              with urllib.request.urlopen(url,timeout=60) as r:
+                  payload=json.load(r)
+              values=payload.get("value",{})
+              dims=payload.get("dimension",{})
+              print("FILTERS",filters,"id",payload.get("id"),"size",payload.get("size"),
+                    "values",len(values) if isinstance(values,(dict,list)) else 0)
+              for key in ("unit","coicop18","geo"):
+                  if key in dims:
+                      idx=dims[key].get("category",{}).get("index",{})
+                      print("DIM",key,list(idx.items())[:15] if isinstance(idx,dict) else idx)
+          PY
