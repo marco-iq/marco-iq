@@ -92,3 +92,44 @@ jobs:
                             series.get("@fromDate"), series.get("@toDate"),
                             series.get("@unit"), series.get("@statName"))
           PY
+
+  japan-series-discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Inspect public e-Stat CPI download and no-key unemployment API
+        run: |
+          set -euo pipefail
+          curl -L --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 180 \
+            "https://www.e-stat.go.jp/en/stat-search/file-download?fileKind=1&statInfId=000040482956" -o japan-cpi-download
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 180 \
+            "https://dashboard.e-stat.go.jp/api/1.0/Json/getData?Lang=EN&IndicatorCode=0301010000020020010&RegionalRank=2&Cycle=1&IsSeasonalAdjustment=2&MetaGetFlg=Y&SectionHeaderFlg=1" -o japan-unemployment.json
+          python - <<'PY'
+          import json, zipfile, csv, io, os
+          path = "japan-cpi-download"
+          print("CPI file bytes:", os.path.getsize(path), "zip:", zipfile.is_zipfile(path))
+          if zipfile.is_zipfile(path):
+              with zipfile.ZipFile(path) as z:
+                  print("CPI archive files:", z.namelist()[:10])
+                  for name in z.namelist()[:3]:
+                      if name.lower().endswith(".csv"):
+                          data = z.read(name).decode("cp932", errors="replace")
+                          print("CPI CSV sample", name, data.splitlines()[:8])
+          else:
+              with open(path, "rb") as f:
+                  raw = f.read(5000)
+              print("CPI raw sample:", raw[:500])
+          with open("japan-unemployment.json", encoding="utf-8") as f:
+              payload = json.load(f)
+          root = payload.get("GET_STATS", {}).get("STATISTICAL_DATA", {})
+          data = root.get("DATA_INF", {}).get("DATA_OBJ", [])
+          print("Japan unemployment result:", payload.get("GET_STATS", {}).get("RESULT"))
+          values = []
+          for item in data if isinstance(data, list) else [data]:
+              v = item.get("VALUE", {})
+              try:
+                  values.append((v.get("@time"), float(v.get("$"))))
+              except (TypeError, ValueError):
+                  pass
+          print("Japan unemployment latest:", sorted(values)[-8:])
+          PY
