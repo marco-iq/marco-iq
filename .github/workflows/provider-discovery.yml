@@ -41,6 +41,7 @@ jobs:
                       r.get("FREQ: Frequency", "").startswith("M:")):
                       print({k: r.get(k) for k in ("MEASURE: Measure","INDEX: Index","TSEST: Adjustment Type","REGION: Region","FREQ: Frequency","TIME_PERIOD: Time Period","OBS_VALUE","UNIT_MEASURE: Unit of Measure")})
           else:
+              print("Available labour-force regions:", sorted({r.get("REGION: Region", "") for r in rows}))
               for r in rows:
                   if (r.get("MEASURE: Measure", "").startswith("M13:") and
                       r.get("SEX: Sex", "").startswith("3:") and
