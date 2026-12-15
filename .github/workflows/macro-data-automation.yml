@@ -346,7 +346,7 @@ jobs:
       - name: Inspect official Swiss statistical dataflows
         run: |
           set -euo pipefail
-          URL="https://disseminate.stats.swiss/rest/dataflow/CH1/all/latest?detail=allstubs"
+          URL="https://disseminate.stats.swiss/rest/dataflow/CH1/all?detail=allstubs"
           curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 240 "$URL" -o swiss-dataflows.xml
           echo "Swiss FSO/Stats Explorer dataflow matches:"
           grep -i -E -B 2 -A 3 "consumer price|unemployment|labour market|labor market" swiss-dataflows.xml | head -n 120 || true
