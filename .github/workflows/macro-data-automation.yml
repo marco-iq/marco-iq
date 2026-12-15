@@ -107,7 +107,7 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/ingest/eurostat" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee eurostat-ingest.json
           jq -e '.results | any(.indicator == "unemployment_rate" and .saved > 0) and any(.indicator == "inflation" and .saved > 0) and any(.indicator == "gdp_growth" and .saved > 0)' eurostat-ingest.json
@@ -118,7 +118,7 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/eurostat" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee eurostat-analysis.json
           jq -e '.status == "updated"' eurostat-analysis.json
@@ -173,11 +173,11 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 120 \
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 120 \
             -X POST "$API_URL/data/ingest/ons?series_name=inflation" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee ons-cpi-ingest.json
           jq -e '.saved_or_updated > 0' ons-cpi-ingest.json
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 120 \
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 120 \
             -X POST "$API_URL/data/ingest/ons?series_name=unemployment_rate" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee ons-unemployment-ingest.json
           jq -e '.saved_or_updated > 0' ons-unemployment-ingest.json
@@ -188,7 +188,7 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/ons" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee ons-analysis.json
           jq -e '.status == "updated"' ons-analysis.json
@@ -223,9 +223,9 @@ jobs:
         env:
           API_URL: https://marco-iq.onrender.com
         run: |
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --max-time 90 "$API_URL/health"
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --max-time 90 "$API_URL/health"
           echo
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --max-time 90 "$API_URL/data/national/catalog"
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --max-time 90 "$API_URL/data/national/catalog"
           echo
 
       - name: Refresh Statistics Canada CPI and unemployment
@@ -320,7 +320,7 @@ jobs:
         run: |
           test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 240 \
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 240 \
             -X POST "$API_URL/data/ingest/fso-ch" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee fso-ch-ingest.json
           jq -e '.results | any(.indicator == "unemployment_rate" and .saved_or_updated > 0) and any(.indicator == "inflation" and .saved_or_updated > 0)' fso-ch-ingest.json
@@ -331,7 +331,7 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/fso-ch" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee fso-ch-analysis.json
           jq -e '.status == "updated"' fso-ch-analysis.json
@@ -363,7 +363,7 @@ jobs:
         run: |
           test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 240 \
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 240 \
             -X POST "$API_URL/data/ingest/abs" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee abs-au-ingest.json
           jq -e '.results | any(.indicator == "unemployment_rate" and .saved_or_updated > 0) and any(.indicator == "inflation" and .saved_or_updated > 0)' abs-au-ingest.json
@@ -374,7 +374,7 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/abs" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee abs-au-analysis.json
           jq -e '.status == "updated"' abs-au-analysis.json
@@ -406,7 +406,7 @@ jobs:
         run: |
           test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 240 \
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 240 \
             -X POST "$API_URL/data/ingest/estat-jp" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee estat-jp-ingest.json
           jq -e '.results | any(.indicator == "unemployment_rate" and .saved_or_updated > 0) and any(.indicator == "inflation" and .saved_or_updated > 0)' estat-jp-ingest.json
@@ -417,7 +417,7 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/estat-jp" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee estat-jp-analysis.json
           jq -e '.status == "updated"' estat-jp-analysis.json
@@ -449,7 +449,7 @@ jobs:
         run: |
           test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 240 \
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 240 \
             -X POST "$API_URL/data/ingest/statsnz" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee statsnz-ingest.json
           jq -e '.results | any(.indicator == "unemployment_rate" and .saved_or_updated > 0) and any(.indicator == "inflation" and .saved_or_updated > 0)' statsnz-ingest.json
@@ -460,7 +460,7 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/statsnz" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee statsnz-analysis.json
           jq -e '.status == "updated"' statsnz-analysis.json
@@ -498,7 +498,7 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/global-yields" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee global-yields-analysis.json
           jq -e '.status == "updated" and .updated_currencies == 7' global-yields-analysis.json
