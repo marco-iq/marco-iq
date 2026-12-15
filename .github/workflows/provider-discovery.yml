@@ -32,20 +32,17 @@ jobs:
           dataset = sys.argv[1]
           with open(dataset + ".csv", newline="", encoding="utf-8-sig") as f:
               rows = list(csv.DictReader(f))
-          if dataset in ("CPI", "CPI_Q"):
-              for r in rows:
-                  if dataset == "CPI":
+          if dataset == "CPI":
               all_groups = [r for r in rows if "All groups" in r.get("INDEX: Index", "")]
+              monthly = [r for r in all_groups if r.get("FREQ: Frequency", "").startswith("M:")]
               print("All-groups CPI index labels:", sorted({r.get("INDEX: Index", "") for r in all_groups})[:20])
-              print("All-groups CPI regions:", sorted({r.get("REGION: Region", "") for r in all_groups})[:30])
-              print("All-groups CPI measures:", sorted({r.get("MEASURE: Measure", "") for r in all_groups})[:20])
-              print("All-groups CPI adjustment types:", sorted({r.get("TSEST: Adjustment Type", "") for r in all_groups}))
-              for r in all_groups:
-                  if r.get("FREQ: Frequency", "").startswith("M:"):
-                      print({k: r.get(k) for k in ("MEASURE: Measure","INDEX: Index","TSEST: Adjustment Type","REGION: Region","FREQ: Frequency","TIME_PERIOD: Time Period","OBS_VALUE","UNIT_MEASURE: Unit of Measure")})
+              print("All-groups CPI regions:", sorted({r.get("REGION: Region", "") for r in monthly})[:30])
+              print("All-groups CPI measures:", sorted({r.get("MEASURE: Measure", "") for r in monthly})[:20])
+              print("All-groups CPI adjustment types:", sorted({r.get("TSEST: Adjustment Type", "") for r in monthly}))
+              for r in monthly[:30]:
+                  print({k: r.get(k) for k in ("MEASURE: Measure","INDEX: Index","TSEST: Adjustment Type","REGION: Region","FREQ: Frequency","TIME_PERIOD: Time Period","OBS_VALUE","UNIT_MEASURE: Unit of Measure")})
           elif dataset == "CPI_Q":
               print("Quarterly CPI index labels:", sorted({r.get("INDEX: Index", "") for r in rows if "All groups" in r.get("INDEX: Index", "")})[:20])
-
           else:
               print("Available labour-force regions:", sorted({r.get("REGION: Region", "") for r in rows}))
               for r in rows:
@@ -56,8 +53,7 @@ jobs:
                       r.get("REGION: Region", "").startswith("AUS:") and
                       r.get("FREQ: Frequency", "").startswith("M:")):
                       print({k: r.get(k) for k in ("MEASURE: Measure","SEX: Sex","AGE: Age","TSEST: Adjustment Type","REGION: Region","FREQ: Frequency","TIME_PERIOD: Time Period","OBS_VALUE")})
-          PY
-          done
+          PY          done
   swiss-dataflow-discovery:
     runs-on: ubuntu-latest
     timeout-minutes: 10
