@@ -131,7 +131,7 @@ jobs:
 
 
   ons-uk-refresh:
-    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline]
+    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline, eurostat-euro-area-refresh]
     if: >-
       always() &&
       needs.fred-refresh-and-analysis.result == 'success' &&
@@ -197,7 +197,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   statscan-canada-refresh:
-    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline]
+    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline, ons-uk-refresh]
     if: >-
       always() &&
       needs.fred-refresh-and-analysis.result == 'success' &&
@@ -296,7 +296,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   fso-ch-refresh:
-    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline]
+    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline, statscan-canada-refresh]
     if: >-
       always() &&
       needs.fred-refresh-and-analysis.result == 'success' &&
@@ -339,7 +339,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   abs-au-refresh:
-    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline]
+    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline, fso-ch-refresh]
     if: >-
       always() &&
       needs.fred-refresh-and-analysis.result == 'success' &&
@@ -382,7 +382,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   estat-jp-refresh:
-    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline]
+    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline, abs-au-refresh]
     if: >-
       always() &&
       needs.fred-refresh-and-analysis.result == 'success' &&
@@ -425,7 +425,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   statsnz-refresh:
-    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline]
+    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline, estat-jp-refresh]
     if: >-
       always() &&
       needs.fred-refresh-and-analysis.result == 'success' &&
