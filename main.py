@@ -29,6 +29,9 @@ engine = create_engine(
 
 app = FastAPI(title="Marco IQ Engine", version="1.1.0")
 origins = [x.strip() for x in os.getenv("ALLOWED_ORIGINS", "*").split(",") if x.strip()]
+# Keep the existing frontend origins working and allow the GitHub Pages site.
+if "*" not in origins and "https://marco-iq.github.io" not in origins:
+    origins.append("https://marco-iq.github.io")
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "PUT", "OPTIONS"], allow_headers=["Content-Type", "X-Admin-Key"])
 
 @contextmanager
