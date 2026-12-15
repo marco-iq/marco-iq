@@ -72,7 +72,7 @@ jobs:
 
 
   eurostat-euro-area-refresh:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 6 * * *' || github.event.schedule == '37 6 * * 0'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.schedule == '17 6 * * *' || github.event.schedule == '37 6 * * 0'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -101,7 +101,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   statscan-canada-refresh:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 6 * * *' || github.event.schedule == '37 6 * * 0'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.schedule == '17 6 * * *' || github.event.schedule == '37 6 * * 0'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -130,7 +130,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   worldbank-weekly-baseline:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '37 6 * * 0'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.schedule == '37 6 * * 0'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
