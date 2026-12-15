@@ -267,7 +267,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE="https://data.api.abs.gov.au/rest"
-          for dataset in CPI_Q LF; do
+          for dataset in CPI CPI_Q LF; do
             echo "===== ABS dataset: $dataset ====="
             if [ "$dataset" = "CPI_Q" ]; then
               PERIOD="2025-Q1"
@@ -285,12 +285,11 @@ jobs:
           dataset = sys.argv[1]
           with open(dataset + ".csv", newline="", encoding="utf-8-sig") as f:
               rows = list(csv.DictReader(f))
-          if dataset == "CPI_Q":
-              print("All-groups CPI series for the national weighted-average region:")
+          if dataset in ("CPI", "CPI_Q"):
+              print("All-groups CPI rows for national Australia:")
               for r in rows:
                   if ("All groups" in r.get("INDEX", "") and
-                      r.get("REGION", "").startswith("50:") and
-                      r.get("FREQ", "").startswith("Q:")):
+                      ("Australia" in r.get("REGION", "") or "Weighted average of eight capital cities" in r.get("REGION", ""))):
                       print({k: r.get(k) for k in ("MEASURE","INDEX","TSEST","REGION","FREQ","TIME_PERIOD","OBS_VALUE","UNIT_MEASURE")})
           else:
               print("National seasonally-adjusted unemployment series:")
