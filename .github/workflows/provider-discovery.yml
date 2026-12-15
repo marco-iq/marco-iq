@@ -202,6 +202,11 @@ jobs:
           for name in ("statsnz-cpi.html","statsnz-unemployment.html"):
               raw=open(name,encoding="utf-8",errors="replace").read()
               p=Page(); p.feed(raw)
+              decoded=__import__("html").unescape(raw)
+              for label in ("CPI all groups (annual)","Total"):
+                  pos=decoded.find(label)
+                  if pos >= 0:
+                      print("EMBEDDED DATA",name,label,decoded[max(0,pos-300):pos+800])
               title=re.search(r"<title>(.*?)</title>",raw,re.I|re.S)
               print("PAGE",name,"bytes",os.path.getsize(name),"title",title.group(1) if title else "")
               print("CSV LINKS",[(h,t) for h,t in p.links if "csv" in (h+" "+t).lower()][:30])
