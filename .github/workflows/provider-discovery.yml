@@ -53,7 +53,8 @@ jobs:
                       r.get("REGION: Region", "").startswith("AUS:") and
                       r.get("FREQ: Frequency", "").startswith("M:")):
                       print({k: r.get(k) for k in ("MEASURE: Measure","SEX: Sex","AGE: Age","TSEST: Adjustment Type","REGION: Region","FREQ: Frequency","TIME_PERIOD: Time Period","OBS_VALUE")})
-          PY          done
+          PY
+          done
   swiss-dataflow-discovery:
     runs-on: ubuntu-latest
     timeout-minutes: 10
