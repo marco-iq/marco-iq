@@ -1,0 +1,156 @@
+{
+  "as_of": "2026-12-15",
+  "period": "Week of 14–18 December 2026",
+  "status": "partial_verified_weekly_snapshot",
+  "policy": {
+    "USD": {
+      "bank": "Federal Reserve",
+      "rate": "4.00–4.25%",
+      "decision": "Raised 25 bps on 9 Dec",
+      "vote": "12–0",
+      "tone": "Hawkish",
+      "notes": "Fed cited strong activity, resilient spending, elevated inflation, strong productivity and robust capital investment."
+    },
+    "EUR": {
+      "bank": "European Central Bank",
+      "rate": "Not confirmed in this snapshot",
+      "decision": "Decision pending this week",
+      "vote": "Pending",
+      "tone": "Pending",
+      "notes": "Do not pre-empt the scheduled policy meeting."
+    },
+    "GBP": {
+      "bank": "Bank of England",
+      "rate": "4.00% (latest confirmed before meeting)",
+      "decision": "Next MPC meeting 17 Dec",
+      "vote": "Pending",
+      "tone": "Pending",
+      "notes": "December policy decision and minutes are scheduled for 17 December."
+    },
+    "CHF": {
+      "bank": "Swiss National Bank",
+      "rate": "0.00%",
+      "decision": "Held on 10 Dec",
+      "vote": "Not reported as a split in the release summary",
+      "tone": "Cautious; inflation risk monitored",
+      "notes": "November inflation rose to 1.4%; SNB noted energy-related and early broader price pressure."
+    },
+    "JPY": {
+      "bank": "Bank of Japan",
+      "rate": "1.25% operating target (latest published)",
+      "decision": "Meeting scheduled 17–18 Dec",
+      "vote": "Pending",
+      "tone": "Pending",
+      "notes": "Do not treat the upcoming meeting as a completed policy change."
+    },
+    "CAD": {
+      "bank": "Bank of Canada",
+      "rate": "2.75%",
+      "decision": "Raised 25 bps on 9 Dec",
+      "vote": "Not stated in release summary",
+      "tone": "Hawkish rate move; assess inflation trend",
+      "notes": "November CPI eased to 2.4% y/y from 3.1% in October, largely due to gasoline."
+    },
+    "AUD": {
+      "bank": "Reserve Bank of Australia",
+      "rate": "4.85%",
+      "decision": "Held on 8 Dec",
+      "vote": "Not stated in release summary",
+      "tone": "Hawkish hold",
+      "notes": "RBA said inflation remains elevated and broad-based, with domestic capacity and commodity-price pressures."
+    },
+    "NZD": {
+      "bank": "Reserve Bank of New Zealand",
+      "rate": "3.00%",
+      "decision": "Raised 25 bps on 9 Dec",
+      "vote": "Committee decision; detailed split not included here",
+      "tone": "Hawkish",
+      "notes": "CPI was 3.7% in Q3; RBNZ warned inflation could rise to 4.3% in Q4 and said further increases may be required."
+    }
+  },
+  "macro_events": [
+    {
+      "currency": "USD",
+      "date": "2026-12-10",
+      "event": "November CPI",
+      "result": "3.7% y/y; monthly CPI -0.1% seasonally adjusted",
+      "interpretation": "Disinflation in the monthly headline was energy-led, but annual inflation remains elevated; read alongside Fed's hawkish hike."
+    },
+    {
+      "currency": "CAD",
+      "date": "2026-12-14",
+      "event": "November CPI",
+      "result": "2.4% y/y versus 3.1% in October; CPI ex-gasoline 2.0%",
+      "interpretation": "Headline disinflation materially reduces near-term inflation pressure, but BoC has just hiked; assess underlying measures and forward guidance."
+    },
+    {
+      "currency": "CHF",
+      "date": "2026-12-10",
+      "event": "SNB monetary assessment",
+      "result": "Policy rate held at 0%; CPI 1.4% in November",
+      "interpretation": "Energy-led inflation and early broadening pressure are upside risks; no automatic hike signal."
+    },
+    {
+      "currency": "NZD",
+      "date": "2026-12-09",
+      "event": "RBNZ Monetary Policy Statement",
+      "result": "OCR raised to 3.00%; Q3 CPI 3.7%",
+      "interpretation": "Further increases likely if inflation outlook evolves as expected; elevated unemployment and spare capacity temper the signal."
+    },
+    {
+      "currency": "AUD",
+      "date": "2026-12-08",
+      "event": "RBA monetary policy decision",
+      "result": "Cash rate held at 4.85%",
+      "interpretation": "Inflation remains broad and elevated; wage costs and commodity pass-through sustain hawkish risk."
+    }
+  ],
+  "exogenous": [
+    {
+      "topic": "Energy / Middle East",
+      "detail": "Persistent shipping threats around the Strait of Hormuz remain a supply-risk premium for energy markets."
+    },
+    {
+      "topic": "Oil",
+      "detail": "15 Dec Reuters market report: Brent around USD 84.61/bbl and WTI around USD 77.49/bbl; prices edged lower as 2027 surplus concerns offset supply disruption risks."
+    },
+    {
+      "topic": "Global risk",
+      "detail": "FXStreet's 14 Dec market note described the US Dollar Index as having closed a seventh consecutive positive week, supported by a hawkish Fed repricing and elevated November core inflation."
+    },
+    {
+      "topic": "China",
+      "detail": "China's domestic demand remains a relevant growth and commodity-demand risk; current verified numerical China releases are not populated in this snapshot."
+    }
+  ],
+  "cot": {
+    "provider": "CFTC Traders in Financial Futures (TFF), Futures Only",
+    "report_date": "2026-12-08",
+    "release_context": "Latest report shown on the CFTC site as of 15 Dec 2026. COT is Tuesday positioning, generally published Friday.",
+    "status": "Raw report available; full currency-by-currency 52-week percentile and historical weekly-change calculations not yet populated in the website snapshot.",
+    "method_note": "TFF leveraged-fund positioning is the closest published speculative proxy for managed money. Dealer/intermediary is not identical to commercial hedgers. Do not relabel dealer positions as commercial positions.",
+    "missing": [
+      "Verified long/short/net position extraction for all seven non-USD currencies",
+      "Weekly net-position changes",
+      "52-week historical percentiles",
+      "Crowding/extreme thresholds and calibrated 0–10 scores"
+    ]
+  },
+  "volatility": {
+    "status": "Not connected in this snapshot",
+    "missing": [
+      "Daily OHLC history for ATR and realized volatility",
+      "Options-implied volatility surface or trusted IV feed",
+      "Trend/range classification from chart data"
+    ]
+  },
+  "qualification": {
+    "rule": "GREEN requires direction-adjusted endogenous, central-bank, exogenous, COT and chart/volatility alignment. Positive spread must support the selected direction. AMBER/GREEN and AMBER remain watchlist/tactical until the total score and catalysts improve.",
+    "current": "No pair is promoted to GREEN from this snapshot because COT extraction, chart structure and volatility confirmation are not fully connected."
+  },
+  "limitations": [
+    "This is a dated, source-backed weekly snapshot, not a complete nine-layer institutional review.",
+    "Do not interpret relative currency scores as trade entries. The existing score API and chart/volatility confirmation must be checked before trading.",
+    "Previous-versus-updated endogenous pillar deltas and all 21 cross-level component scores require a complete high-frequency data feed and audited baseline."
+  ]
+}
