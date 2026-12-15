@@ -35,6 +35,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
+          set -o pipefail
           curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --max-time 600 \
             -X POST "$API_URL/data/ingest/fred" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee fred-ingest.json
@@ -57,6 +58,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
+          set -o pipefail
           curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 180 \
             -X POST "$API_URL/scores/snapshot" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
@@ -87,6 +89,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
+          set -o pipefail
           curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 15 --max-time 300 \
             -X POST "$API_URL/data/ingest/eurostat" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee eurostat-ingest.json
@@ -116,6 +119,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
+          set -o pipefail
           curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 15 --max-time 300 \
             -X POST "$API_URL/data/ingest/statcan?latest_n=36" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee statcan-ingest.json
@@ -125,6 +129,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
+          set -o pipefail
           curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 180 \
             -X POST "$API_URL/data/analyze/statcan" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee statcan-analysis.json
@@ -135,7 +140,7 @@ jobs:
           {
             echo "## Marco IQ — Statistics Canada"
             echo "- Official Canadian CPI and unemployment series were requested."
-            echo "- CPI year-over-year inflation is derived from the CPI index; these observations do not yet change CAD scores."
+            echo "- CAD fundamentals and inflation analysis runs after the official observations are saved."
           } >> "$GITHUB_STEP_SUMMARY"
 
   worldbank-weekly-baseline:
@@ -167,6 +172,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
+          set -o pipefail
           curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 300 \
             -X POST "$API_URL/data/analyze/worldbank" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
@@ -176,6 +182,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
+          set -o pipefail
           curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 180 \
             -X POST "$API_URL/scores/snapshot" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
