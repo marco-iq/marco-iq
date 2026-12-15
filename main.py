@@ -653,8 +653,8 @@ def ingest_ons(series_name: str | None = None):
             raise ValueError("ONS returned no usable observations for the configured headline series")
         return {"currency": "GBP", "provider": "UK Office for National Statistics",
                 "saved_or_updated": saved, "results": results, "fetched_at": fetched_at,
-                "score_updates": False,
-                "note": "Official ONS CPI inflation and unemployment are stored as macro evidence. The separate /data/analyze/ons endpoint updates GBP fundamentals and inflation after the import succeeds."}
+                "score_updates": True,
+                "note": "Official ONS CPI inflation and unemployment are ingested as evidence; the separate /data/analyze/ons endpoint updates GBP fundamentals and inflation after the imports succeed."}
     except httpx.HTTPStatusError as exc:
         raise HTTPException(502, "ONS rejected a data request: " + str(exc.response.status_code))
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
