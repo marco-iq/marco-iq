@@ -100,7 +100,7 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 15 --max-time 300 \
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/ingest/eurostat" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee eurostat-ingest.json
 
@@ -165,7 +165,7 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 3 --retry-delay 10 --max-time 180 \
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/ons" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee ons-analysis.json
           jq -e '.status == "updated" or .status == "insufficient_data"' ons-analysis.json
