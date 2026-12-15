@@ -427,6 +427,111 @@ def _jsonstat_time_values(payload):
     return result
 
 
+STATCAN_VECTORS = {
+    41690973: {"indicator": "consumer_price_index", "units": "Index 2002=100", "frequency": "Monthly"},
+    2062815: {"indicator": "unemployment_rate", "units": "Percent", "frequency": "Monthly"},
+}
+
+
+@app.post("/data/ingest/statcan", dependencies=[Depends(require_admin)])
+def ingest_statcan(latest_n: int = 36):
+    """Import latest CPI and unemployment observations from Statistics Canada's public WDS."""
+    if latest_n < 13 or latest_n > 60:
+        raise HTTPException(400, "latest_n must be between 13 and 60 to support year-over-year CPI calculation")
+    endpoint = "https://www150.statcan.gc.ca/t1/wds/rest/getDataFromVectorsAndLatestNPeriods"
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    saved = 0
+    results = []
+    try:
+        with httpx.Client(timeout=httpx.Timeout(45.0, connect=15.0),
+                          headers={"User-Agent": "MarcoIQ/1.0", "Content-Type": "application/json"}) as client:
+            response = client.post(endpoint, json=[
+                {"vectorId": int(vector_id), "latestN": latest_n}
+                for vector_id in STATCAN_VECTORS
+            ])
+            response.raise_for_status()
+            payload = response.json()
+        if not isinstance(payload, list):
+            raise ValueError("Statistics Canada returned an unexpected WDS response")
+        by_indicator = {}
+        for item in payload:
+            obj = item.get("object") or {}
+            vector_id = int(obj.get("vectorId") or 0)
+            spec = STATCAN_VECTORS.get(vector_id)
+            if not spec:
+                continue
+            if item.get("status") != "SUCCESS" or int(obj.get("responseStatusCode", 0)) != 0:
+                results.append({"vector_id": vector_id, "indicator": spec["indicator"],
+                                "status": "provider_error", "details": item.get("object")})
+                continue
+            points = obj.get("vectorDataPoint") or []
+            rows = []
+            for point in points:
+                try:
+                    value = float(point.get("value"))
+                    period = str(point.get("refPer") or point.get("refPerRaw") or "")[:10]
+                    datetime.strptime(period, "%Y-%m-%d")
+                except (TypeError, ValueError):
+                    continue
+                rows.append((period, value))
+            rows.sort(key=lambda x: x[0])
+            by_indicator[spec["indicator"]] = rows
+            with db() as conn:
+                for period, value in rows:
+                    conn.execute(text("""INSERT INTO macro_observations
+                        (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
+                        VALUES('CAD',:indicator,:date,:value,:units,:frequency,'Statistics Canada WDS',:url,:fetched)
+                        ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
+                        value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""), {
+                        "indicator": spec["indicator"], "date": period, "value": value,
+                        "units": spec["units"], "frequency": spec["frequency"],
+                        "url": "https://www.statcan.gc.ca/en/developers/wds",
+                        "fetched": fetched_at})
+            saved += len(rows)
+            results.append({"vector_id": vector_id, "indicator": spec["indicator"],
+                            "saved_or_updated": len(rows),
+                            "latest_observation": rows[-1][0] if rows else None,
+                            "status": "ok" if rows else "no_observations"})
+        # Derive headline CPI inflation from the official CPI index, matching the same
+        # month one year earlier. This is an explicit calculation, not a provider series.
+        cpi_rows = by_indicator.get("consumer_price_index", [])
+        cpi_map = {period[:7]: value for period, value in cpi_rows}
+        derived = []
+        for period, value in cpi_rows:
+            month = period[:7]
+            try:
+                year, mon = map(int, month.split("-"))
+                prior_key = f"{year-1:04d}-{mon:02d}"
+                prior = cpi_map.get(prior_key)
+                if prior is None or prior == 0:
+                    continue
+                yoy = (value / prior - 1.0) * 100.0
+                derived.append((period, yoy))
+            except (ValueError, TypeError):
+                continue
+        if derived:
+            with db() as conn:
+                for period, value in derived:
+                    conn.execute(text("""INSERT INTO macro_observations
+                        (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
+                        VALUES('CAD','inflation',:date,:value,'Percent year over year','Monthly',
+                        'Statistics Canada WDS (derived CPI)',:url,:fetched)
+                        ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
+                        value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""), {
+                        "date": period, "value": value,
+                        "url": "https://www.statcan.gc.ca/en/developers/wds",
+                        "fetched": fetched_at})
+            saved += len(derived)
+        return {"currency": "CAD", "provider": "Statistics Canada Web Data Service",
+                "saved_or_updated": saved, "derived_inflation_observations": len(derived),
+                "fetched_at": fetched_at, "results": results, "score_updates": False,
+                "note": "Official CPI and unemployment observations are evidence-only. CPI year-over-year inflation is calculated from matched monthly index values. GDP and automatic CAD score analysis are not yet connected."}
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, "Statistics Canada rejected the request: " + str(exc.response.status_code))
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(502, "Statistics Canada WDS ingestion failed: " + str(exc))
+
+
 @app.get("/data/national/catalog")
 def national_data_catalog():
     return {
@@ -437,6 +542,13 @@ def national_data_catalog():
                         "frequency": spec["frequency"], "units": spec["units"]}
                        for code, spec in EUROSTAT_SERIES.items()],
             "api": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/",
+            "score_updates": False,
+        }, {
+            "currency": "CAD", "provider": "Statistics Canada Web Data Service", "geography": "Canada",
+            "series": [{"vector_id": str(vector_id), **spec}
+                       for vector_id, spec in STATCAN_VECTORS.items()],
+            "api": "https://www150.statcan.gc.ca/t1/wds/rest/",
+            "derived_series": ["inflation (year-over-year CPI index calculation)"],
             "score_updates": False,
         }],
         "planned": [
