@@ -1,0 +1,33 @@
+name: Marco IQ Backend Validation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "main.py"
+      - "central_bank_feeds.py"
+      - "central_bank_intelligence.py"
+      - "requirements.txt"
+      - ".github/workflows/backend-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        run: pip install -r requirements.txt
+
+      - name: Compile backend modules
+        run: python -m py_compile main.py central_bank_feeds.py central_bank_intelligence.py
