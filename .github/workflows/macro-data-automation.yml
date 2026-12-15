@@ -103,6 +103,38 @@ jobs:
             echo "- These are evidence observations only; the connector does not change currency scores."
           } >> "$GITHUB_STEP_SUMMARY"
 
+
+  ons-uk-refresh:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.schedule == '17 6 * * *' || github.event.schedule == '37 6 * * 0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Validate configuration
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+        run: |
+          test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
+
+      - name: Refresh official UK CPI and unemployment series
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          set -o pipefail
+          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 15 --max-time 300 \
+            -X POST "$API_URL/data/ingest/ons" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee ons-ingest.json
+          jq -e '.saved_or_updated > 0' ons-ingest.json
+
+      - name: Publish ONS refresh summary
+        if: always()
+        run: |
+          {
+            echo "## Marco IQ — Office for National Statistics"
+            echo "- Official UK CPI inflation and unemployment headline series were requested."
+            echo "- These observations are evidence-only until a validated GBP score analyzer is enabled."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   statscan-canada-refresh:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.schedule == '17 6 * * *' || github.event.schedule == '37 6 * * 0'
     runs-on: ubuntu-latest
