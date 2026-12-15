@@ -120,6 +120,15 @@ jobs:
             -X POST "$API_URL/data/ingest/statcan?latest_n=36" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee statcan-ingest.json
 
+      - name: Analyze CAD fundamentals and inflation
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 180 \
+            -X POST "$API_URL/data/analyze/statcan" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee statcan-analysis.json
+
       - name: Publish Statistics Canada refresh summary
         if: always()
         run: |
