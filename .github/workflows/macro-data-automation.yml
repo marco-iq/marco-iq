@@ -489,7 +489,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Analyze relative 10-year yield momentum across currencies
+        if: needs.fred-refresh-and-analysis.result == 'success'
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          set -o pipefail
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
+            -X POST "$API_URL/data/analyze/global-yields" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee global-yields-analysis.json
+          jq -e '.status == "updated" and .updated_currencies == 7' global-yields-analysis.json
+
       - name: Save final daily currency score history
+        if: always()
         env:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
