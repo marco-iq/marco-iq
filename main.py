@@ -454,24 +454,45 @@ def ingest_statcan(latest_n: int = 36):
         if not isinstance(payload, list):
             raise ValueError("Statistics Canada returned an unexpected WDS response")
         by_indicator = {}
-        for item in payload:
-            obj = item.get("object") or {}
-            vector_id = int(obj.get("vectorId") or 0)
+        requested_ids = list(STATCAN_VECTORS.keys())
+        for index, item in enumerate(payload):
+            if not isinstance(item, dict):
+                results.append({"vector_id": requested_ids[index] if index < len(requested_ids) else None,
+                                "status": "provider_error", "details": "Unexpected WDS item type"})
+                continue
+            obj = item.get("object")
+            if not isinstance(obj, dict):
+                vector_id = requested_ids[index] if index < len(requested_ids) else None
+                spec = STATCAN_VECTORS.get(vector_id)
+                results.append({"vector_id": vector_id,
+                                "indicator": spec["indicator"] if spec else None,
+                                "status": "provider_error", "details": str(obj)[:300]})
+                continue
+            try:
+                vector_id = int(obj.get("vectorId") or requested_ids[index])
+            except (TypeError, ValueError):
+                vector_id = requested_ids[index] if index < len(requested_ids) else 0
             spec = STATCAN_VECTORS.get(vector_id)
             if not spec:
                 continue
             if item.get("status") != "SUCCESS" or int(obj.get("responseStatusCode", 0)) != 0:
                 results.append({"vector_id": vector_id, "indicator": spec["indicator"],
-                                "status": "provider_error", "details": item.get("object")})
+                                "status": "provider_error", "details": str(obj)[:300]})
                 continue
             points = obj.get("vectorDataPoint") or []
+            if not isinstance(points, list):
+                results.append({"vector_id": vector_id, "indicator": spec["indicator"],
+                                "status": "provider_error", "details": "vectorDataPoint was not a list"})
+                continue
             rows = []
             for point in points:
                 try:
+                    if not isinstance(point, dict):
+                        continue
                     value = float(point.get("value"))
                     period = str(point.get("refPer") or point.get("refPerRaw") or "")[:10]
                     datetime.strptime(period, "%Y-%m-%d")
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, AttributeError):
                     continue
                 rows.append((period, value))
             rows.sort(key=lambda x: x[0])
