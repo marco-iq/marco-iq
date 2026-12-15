@@ -555,11 +555,10 @@ def national_data_catalog():
             {"currency": "GBP", "provider": "UK Office for National Statistics"},
             {"currency": "CHF", "provider": "Swiss Federal Statistical Office / SNB"},
             {"currency": "JPY", "provider": "Statistics Bureau of Japan / e-Stat"},
-            {"currency": "CAD", "provider": "Statistics Canada"},
             {"currency": "AUD", "provider": "Australian Bureau of Statistics"},
             {"currency": "NZD", "provider": "Stats NZ"},
         ],
-        "note": "The Eurostat adapter is the first national-release connector. Planned providers are not yet ingested. Source observations are evidence only and do not automatically change currency scores.",
+        "note": "Eurostat and Statistics Canada adapters are available. Planned providers are not yet ingested. National source observations are evidence only and do not automatically change currency scores.",
     }
 
 
