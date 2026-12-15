@@ -216,6 +216,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   worldbank-weekly-baseline:
+    needs: [fred-refresh-and-analysis]
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.schedule == '37 6 * * 0'
     runs-on: ubuntu-latest
     timeout-minutes: 25
