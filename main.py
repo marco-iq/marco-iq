@@ -255,6 +255,17 @@ FRED_SERIES = {
     "DGS2": ("USD", "treasury_2y_yield", "Percent", "Daily"),
     "DFII10": ("USD", "real_10y_treasury_yield", "Percent", "Daily"),
     "DGS10": ("USD", "treasury_10y_yield", "Percent", "Daily"),
+    # OECD Main Economic Indicators 10-year sovereign yields, monthly.
+    # EUR uses Germany's Bund yield as a current benchmark proxy because the
+    # Euro Area 19-country aggregate series is no longer current.
+    "IRLTLT01USM156N": ("USD", "government_bond_yield_10y", "Percent", "Monthly"),
+    "IRLTLT01DEM156N": ("EUR", "government_bond_yield_10y", "Percent", "Monthly"),
+    "IRLTLT01GBM156N": ("GBP", "government_bond_yield_10y", "Percent", "Monthly"),
+    "IRLTLT01CAM156N": ("CAD", "government_bond_yield_10y", "Percent", "Monthly"),
+    "IRLTLT01CHM156N": ("CHF", "government_bond_yield_10y", "Percent", "Monthly"),
+    "IRLTLT01AUM156N": ("AUD", "government_bond_yield_10y", "Percent", "Monthly"),
+    "IRLTLT01JPM156N": ("JPY", "government_bond_yield_10y", "Percent", "Monthly"),
+    "IRLTLT01NZM156N": ("NZD", "government_bond_yield_10y", "Percent", "Monthly"),
     "VIXCLS": ("USD", "vix", "Index", "Daily"),
     "SP500": ("USD", "sp500_index", "Index", "Daily"),
     "NFCI": ("USD", "national_financial_conditions_index", "Index", "Weekly"),
@@ -1804,6 +1815,72 @@ def _three_month_yield_change(rows):
     if prior is None:
         return None
     return float(rows[0]["value"]) - float(prior["value"])
+
+
+GLOBAL_YIELD_PROXIES = {
+    "EUR": "German 10-year Bund benchmark proxy",
+    "GBP": "UK 10-year government bond",
+    "CAD": "Canada 10-year government bond",
+    "CHF": "Swiss 10-year government bond",
+    "AUD": "Australia 10-year government bond",
+    "JPY": "Japan 10-year government bond",
+    "NZD": "New Zealand 10-year government bond",
+}
+
+
+@app.post("/data/analyze/global-yields", dependencies=[Depends(require_admin)])
+def analyze_global_yields():
+    """Score non-USD 10-year yield momentum relative to the US using monthly OECD/FRED data."""
+    marker = "OECD/FRED 10-year yield momentum:"
+    with db() as conn:
+        def yield_rows(currency):
+            return conn.execute(text("""SELECT observation_date,value FROM macro_observations
+                WHERE currency=:currency AND indicator='government_bond_yield_10y' AND source='FRED'
+                ORDER BY observation_date DESC LIMIT 18"""), {"currency": currency}).mappings().all()
+
+        usd_rows = yield_rows("USD")
+        usd_change = _three_month_yield_change(usd_rows)
+        if usd_change is None:
+            return {"status": "insufficient_data", "updated_currencies": 0,
+                    "reason": "Not enough monthly US 10-year yield observations."}
+        results = []
+        for currency, label in GLOBAL_YIELD_PROXIES.items():
+            rows = yield_rows(currency)
+            currency_change = _three_month_yield_change(rows)
+            if currency_change is None:
+                results.append({"currency": currency, "status": "insufficient_data"})
+                continue
+            relative_change = currency_change - usd_change
+            signal = _yield_change_signal(relative_change)
+            score_row = conn.execute(text("SELECT pillars,explanation FROM scores WHERE currency=:currency"),
+                                     {"currency": currency}).mappings().first()
+            if not score_row:
+                results.append({"currency": currency, "status": "score_missing"})
+                continue
+            pillars = json.loads(score_row["pillars"]) if score_row["pillars"] else {k: 0 for k in PILLARS}
+            previous = weighted(pillars)
+            pillars["yields"] = signal
+            existing = (score_row["explanation"] or "").split(marker)[0].strip()
+            note = (f"{marker} {label} changed {currency_change:+.2f} percentage points over "
+                    f"approximately three months versus US 10-year yields ({usd_change:+.2f} pp); "
+                    f"relative momentum {relative_change:+.2f} pp, directional signal {signal:+.1f}.")
+            explanation = (existing + " " + note).strip()
+            now = datetime.now(timezone.utc).isoformat()
+            conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+                updated_at=:updated,explanation=:explanation WHERE currency=:currency"""), {
+                "pillars": json.dumps(pillars), "previous": previous, "updated": now,
+                "explanation": explanation, "currency": currency})
+            results.append({"currency": currency, "status": "updated",
+                            "yield_change_3m_pp": round(currency_change, 3),
+                            "us_yield_change_3m_pp": round(usd_change, 3),
+                            "relative_change_3m_pp": round(relative_change, 3),
+                            "yields_score": signal, "new_total_score": weighted(pillars),
+                            "proxy": label})
+    updated = sum(1 for r in results if r["status"] == "updated")
+    return {"status": "updated" if updated == len(GLOBAL_YIELD_PROXIES) else "partial",
+            "updated_currencies": updated, "us_yield_change_3m_pp": round(usd_change, 3),
+            "method": "Three-month change in each currency's monthly OECD 10-year sovereign yield minus the US 10-year yield change. This is a long-end momentum proxy, not a 2-year policy-expectations spread.",
+            "results": results}
 
 @app.post("/data/analyze/fred/yields", dependencies=[Depends(require_admin)])
 def analyze_fred_yields():
