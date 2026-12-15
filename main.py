@@ -736,7 +736,9 @@ def _data_status_summary(conn):
 def data_status():
     """Return source-level observation freshness using frequency-aware age limits."""
     today = datetime.now(timezone.utc).date()
-    limits = {"Daily": 7, "Weekly": 18, "Monthly": 65, "Quarterly": 160, "Annual": 550}
+    # Monthly/quarterly dates mark the start of the reporting period, not publication day.
+    # Allow a practical release lag before flagging an observation as stale.
+    limits = {"Daily": 7, "Weekly": 18, "Monthly": 95, "Quarterly": 190, "Annual": 550}
     with db() as conn:
         rows = conn.execute(text("""SELECT currency,indicator,source,frequency,
             COUNT(*) AS observations,MAX(observation_date) AS latest_observation,
@@ -765,7 +767,7 @@ def data_status():
         "current_count": sum(1 for x in items if x["status"] == "current"),
         "stale_count": sum(1 for x in items if x["status"] == "stale"),
         "coverage": summary["coverage"], "provider_totals": summary["providers"],
-        "limitations": "Freshness is measured against the observation period, not the fetch time. Annual observations stored on January 1 are aged from December 31 of that reporting year. Thresholds vary by frequency; missing providers are not evidence of a current release."}
+        "limitations": "Freshness is measured against the observation period, not the fetch time. Annual observations stored on January 1 are aged from December 31 of that reporting year. Monthly and quarterly windows include normal publication lag from the start of the reporting period. Thresholds vary by frequency; missing providers are not evidence of a current release."}
 
 
 @app.post("/scores/snapshot", dependencies=[Depends(require_admin)])
