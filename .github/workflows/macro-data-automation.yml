@@ -64,16 +64,20 @@ jobs:
             cat fred-ingest.json
 
       - name: Analyze USD fundamentals
+        id: usd-analysis
+        continue-on-error: true
         env:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
+          set -euo pipefail
           for endpoint in /data/analyze/fred /data/analyze/fred/inflation /data/analyze/fred/yields /data/analyze/fred/risk; do
             echo "Running $endpoint"
+            output="${endpoint##*/}.json"
             curl --fail --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 300 \
               -X POST "$API_URL$endpoint" \
-              -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
-            echo
+              -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output "$output"
+            cat "$output"
           done
 
       - name: Publish USD refresh summary
@@ -81,8 +85,9 @@ jobs:
         run: |
           {
             echo "## Marco IQ — FRED refresh"
-            echo "- FRED observations and available USD analysis endpoints were attempted."
-            echo "- Review job output for endpoint failures; scoring remains limited to the indicators implemented in the backend."
+            echo "- FRED observations were refreshed."
+            echo "- USD analyzer step result: ${{ steps.usd-analysis.outcome }}."
+            echo "- Review any failed analyzer response above; non-USD providers continue independently."
           } >> "$GITHUB_STEP_SUMMARY"
 
 
