@@ -38,7 +38,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error \
             --retry 5 --retry-all-errors --retry-delay 10 --max-time 300 \
             -X POST "$API_URL/central-banks/ingest" \
@@ -52,7 +52,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error \
             --retry 3 --retry-all-errors --retry-delay 10 --max-time 600 \
             -X POST "$API_URL/central-banks/fetch-full?status=new&limit=100" \
@@ -66,7 +66,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error \
             --retry 3 --retry-all-errors --retry-delay 10 --max-time 300 \
             -X POST "$API_URL/central-banks/classify?status=new&limit=500" \
@@ -80,7 +80,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error \
             --retry 3 --retry-all-errors --retry-delay 10 --max-time 180 \
             -X POST "$API_URL/central-banks/apply-high-confidence" \
