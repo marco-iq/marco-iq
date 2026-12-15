@@ -656,6 +656,96 @@ def ingest_ons():
         raise HTTPException(502, f"ONS data ingestion failed ({type(exc).__name__}): {str(exc)[:240]}")
 
 
+@app.post("/data/ingest/estat-jp", dependencies=[Depends(require_admin)])
+def ingest_estat_jp():
+    """Import Japan monthly all-items CPI and seasonally adjusted unemployment."""
+    cpi_url="https://www.e-stat.go.jp/en/stat-search/file-download?fileKind=1&statInfId=000040482956"
+    api_url="https://dashboard.e-stat.go.jp/api/1.0/Json/getData"
+    indicator_code="0301010000020020010"
+    fetched_at=datetime.now(timezone.utc).isoformat()
+    try:
+        with httpx.Client(timeout=httpx.Timeout(90.0,connect=20.0),
+                          headers={"User-Agent":"MarcoIQ/1.0","Accept":"*/*"}) as client:
+            cpi_response=client.get(cpi_url)
+            cpi_response.raise_for_status()
+            unemployment_response=client.get(api_url,params={
+                "Lang":"EN","IndicatorCode":indicator_code,"RegionalRank":"2",
+                "Cycle":"1","IsSeasonalAdjustment":"2","MetaGetFlg":"Y",
+                "SectionHeaderFlg":"1"})
+            unemployment_response.raise_for_status()
+            unemployment_payload=unemployment_response.json()
+
+        cpi_rows=[]
+        csv_text=cpi_response.content.decode("cp932",errors="replace")
+        for row in csv.reader(csv_text.splitlines()):
+            if len(row)<2:
+                continue
+            period=row[0].strip()
+            if len(period)!=6 or not period.isdigit():
+                continue
+            try:
+                date=datetime.strptime(period,"%Y%m").date().isoformat()
+                value=float(row[1])  # All items, percentage change over the year
+            except (TypeError,ValueError):
+                continue
+            cpi_rows.append((date,value))
+        cpi_rows=sorted(cpi_rows)[-120:]
+
+        result=unemployment_payload.get("GET_STATS",{}).get("RESULT",{})
+        if str(result.get("status"))!="0":
+            raise ValueError("Japan Statistics Dashboard API did not return success")
+        data=unemployment_payload.get("GET_STATS",{}).get("STATISTICAL_DATA",{}).get("DATA_INF",{}).get("DATA_OBJ",[])
+        if isinstance(data,dict):
+            data=[data]
+        unemployment_rows=[]
+        for item in data:
+            value_obj=item.get("VALUE",{})
+            period=str(value_obj.get("@time",""))
+            try:
+                date=datetime.strptime(period[:6],"%Y%m").date().isoformat()
+                value=float(value_obj.get("$"))
+            except (TypeError,ValueError):
+                continue
+            unemployment_rows.append((date,value))
+        unemployment_rows=sorted(unemployment_rows)[-120:]
+
+        if not cpi_rows or not unemployment_rows:
+            raise ValueError("Japan e-Stat returned no usable CPI or unemployment observations")
+        saved=0
+        results=[]
+        with db() as conn:
+            for indicator,rows,units,source,source_url in [
+                ("inflation",cpi_rows,"Percent year over year",
+                 "Statistics Bureau of Japan CPI (e-Stat CSV)",cpi_url),
+                ("unemployment_rate",unemployment_rows,"Percent",
+                 "Statistics Dashboard e-Stat unemployment (seasonally adjusted)",api_url),
+            ]:
+                for period,value in rows:
+                    conn.execute(text("""INSERT INTO macro_observations
+                        (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
+                        VALUES('JPY',:indicator,:date,:value,:units,'Monthly',:source,:url,:fetched)
+                        ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
+                        value=:value,units=:units,frequency='Monthly',source_url=:url,fetched_at=:fetched"""),{
+                        "indicator":indicator,"date":period,"value":value,"units":units,
+                        "source":source,"url":source_url,"fetched":fetched_at})
+                saved+=len(rows)
+                results.append({"indicator":indicator,"status":"ok",
+                                "saved_or_updated":len(rows),
+                                "latest_observation":rows[-1][0],
+                                "latest_value":rows[-1][1]})
+        return {"currency":"JPY","provider":"Statistics Bureau of Japan / Statistics Dashboard e-Stat",
+                "saved_or_updated":saved,"results":results,"fetched_at":fetched_at,
+                "score_updates":True,
+                "note":"All-items CPI annual change is read from the public 2025-base e-Stat CSV; unemployment is the monthly seasonally adjusted national series from the no-registration Statistics Dashboard API.",
+                "attribution":"This service uses the API feature of Statistics Dashboard, but the contents of this service are not guaranteed by the Statistics Bureau of Japan."}
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502,"Japan e-Stat rejected a data request: "+str(exc.response.status_code))
+    except (httpx.HTTPError,ValueError,KeyError,TypeError) as exc:
+        raise HTTPException(502,"Japan e-Stat data ingestion failed: "+str(exc))
+    except Exception as exc:
+        raise HTTPException(502,f"Japan e-Stat data ingestion failed ({type(exc).__name__}): {str(exc)[:240]}")
+
+
 @app.post("/data/ingest/abs", dependencies=[Depends(require_admin)])
 def ingest_abs():
     """Import official Australian monthly CPI inflation and unemployment series."""
@@ -877,6 +967,78 @@ def analyze_ons():
                 "inflation_yoy":latest_inflation,"inflation_momentum_pp":momentum,
                 "explanation":explanation,
                 "warning":"Provisional rules-based score. GDP is annual World Bank data; this is not a full BoE expectations or yield-spread model."}
+
+
+@app.post("/data/analyze/estat-jp", dependencies=[Depends(require_admin)])
+def analyze_estat_jp():
+    """Update JPY fundamentals and inflation pillars from official Japanese data."""
+    with db() as conn:
+        unemployment=conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='JPY' AND indicator='unemployment_rate'
+              AND source='Statistics Dashboard e-Stat unemployment (seasonally adjusted)'
+            ORDER BY observation_date DESC LIMIT 3""")).mappings().all()
+        inflation=conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='JPY' AND indicator='inflation'
+              AND source='Statistics Bureau of Japan CPI (e-Stat CSV)'
+            ORDER BY observation_date DESC LIMIT 4""")).mappings().all()
+        gdp=conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='JPY' AND indicator='gdp_growth' AND source='World Bank WDI'
+            ORDER BY observation_date DESC LIMIT 1""")).mappings().first()
+        if len(unemployment)<2 or not inflation or not gdp:
+            return {"currency":"JPY","status":"insufficient_data",
+                    "requirements":{"monthly_unemployment_observations":2,
+                                    "monthly_cpi_inflation_observations":1,
+                                    "worldbank_gdp_observation":True},
+                    "available":{"unemployment":len(unemployment),
+                                 "inflation":len(inflation),"gdp":bool(gdp)},
+                    "score_updates":False}
+        latest_u=float(unemployment[0]["value"])
+        prior_u=float(unemployment[1]["value"])
+        delta_u=latest_u-prior_u
+        unemployment_signal=(2.0 if delta_u<=-0.5 else
+                             1.0 if delta_u<=-0.2 else
+                             -2.0 if delta_u>=0.5 else
+                             -1.0 if delta_u>=0.2 else 0.0)
+        gdp_value=float(gdp["value"])
+        gdp_signal=_growth_signal(gdp_value)
+        fundamentals=round((unemployment_signal+gdp_signal)/2.0,2)
+        latest_inflation=float(inflation[0]["value"])
+        # BOJ's 2% price-stability target: score policy pressure, not welfare.
+        inflation_signal=(2.0 if latest_inflation>=3.0 else
+                          1.0 if latest_inflation>=2.5 else
+                          0.0 if latest_inflation>=1.5 else
+                          -1.0 if latest_inflation>=1.0 else -2.0)
+        prior_inflation=float(inflation[1]["value"]) if len(inflation)>=2 else None
+        momentum=latest_inflation-prior_inflation if prior_inflation is not None else None
+        score_row=conn.execute(text("SELECT pillars FROM scores WHERE currency='JPY'")).mappings().first()
+        pillars=json.loads(score_row["pillars"]) if score_row else {k:0 for k in PILLARS}
+        previous=weighted(pillars)
+        pillars["fundamentals"]=fundamentals
+        pillars["inflation"]=inflation_signal
+        now=datetime.now(timezone.utc).isoformat()
+        explanation=(
+            "Provisional JPY national-data assessment. "
+            f"Fundamentals combine annual World Bank GDP growth ({gdp_value:.2f}% in {gdp['observation_date'][:4]}, "
+            f"signal {gdp_signal:+.1f}) and monthly seasonally adjusted Japan unemployment "
+            f"({latest_u:.2f}% versus {prior_u:.2f}%, signal {unemployment_signal:+.1f}). "
+            f"Japan all-items CPI inflation is {latest_inflation:.2f}% y/y; policy-pressure signal "
+            f"{inflation_signal:+.1f} relative to the BOJ's 2% price-stability target. "
+            + (f"Inflation changed {momentum:+.2f} percentage points from the prior month. "
+               if momentum is not None else "")
+            + "GDP remains annual and delayed; JPY yields and BOJ guidance are assessed separately."
+        )
+        conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+            updated_at=:updated,explanation=:explanation WHERE currency='JPY'"""),{
+            "pillars":json.dumps(pillars),"previous":previous,"updated":now,
+            "explanation":explanation})
+        return {"currency":"JPY","status":"updated",
+                "fundamentals_score":fundamentals,"inflation_score":inflation_signal,
+                "previous_total_score":previous,"new_total_score":weighted(pillars),
+                "stance":stance(weighted(pillars)),
+                "signals":{"gdp_growth":gdp_signal,"unemployment_change":unemployment_signal},
+                "inflation_yoy":latest_inflation,"inflation_momentum_pp":momentum,
+                "explanation":explanation,
+                "warning":"Provisional rules-based score. GDP is annual World Bank data; this is not a complete BOJ expectations or yield-spread model."}
 
 
 @app.post("/data/analyze/abs", dependencies=[Depends(require_admin)])
@@ -1136,12 +1298,19 @@ def national_data_catalog():
             "api": "https://data.api.abs.gov.au/rest/data/",
             "score_updates": True,
             "score_update_method": "Separate /data/analyze/abs endpoint updates AUD fundamentals and inflation from official monthly CPI/unemployment plus annual World Bank GDP.",
+        }, {
+            "currency": "JPY", "provider": "Statistics Bureau of Japan / Statistics Dashboard e-Stat", "geography": "Japan",
+            "series": [{"file_id": "000040482956", "indicator": "inflation", "frequency": "Monthly", "units": "Percent year over year"},
+                       {"indicator_code": "0301010000020020010", "indicator": "unemployment_rate", "frequency": "Monthly", "units": "Percent, seasonally adjusted"}],
+            "api": "https://dashboard.e-stat.go.jp/api/1.0/Json/getData",
+            "score_updates": True,
+            "score_update_method": "Separate /data/analyze/estat-jp endpoint updates JPY fundamentals and inflation from official monthly CPI and seasonally adjusted unemployment plus annual World Bank GDP.",
+            "attribution": "This service uses the API feature of Statistics Dashboard, but the contents of this service are not guaranteed by the Statistics Bureau of Japan.",
         }],
         "planned": [
-            {"currency": "JPY", "provider": "Statistics Bureau of Japan / e-Stat"},
             {"currency": "NZD", "provider": "Stats NZ"},
         ],
-        "note": "Eurostat observations are evidence-only. ONS, Statistics Canada, Swiss FSO and ABS observations feed separate provisional GBP/CAD/CHF/AUD analyzers. JPY and NZD national-provider integrations remain planned.",
+        "note": "Eurostat observations are evidence-only. ONS, Statistics Canada, Swiss FSO, ABS and Japan Statistics Dashboard observations feed separate provisional GBP/CAD/CHF/AUD/JPY analyzers. NZD national-provider integration remains planned.",
     }
 
 
