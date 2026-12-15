@@ -56,3 +56,10 @@ FRED ingestion stores source, units, frequency, observation date and fetch times
 The protected `POST /data/analyze/fred` endpoint calculates a provisional USD fundamentals pillar score from stored FRED observations for payrolls, unemployment, real GDP, retail sales and industrial production. It compares growth rates and labour-market direction using transparent threshold rules, updates the USD fundamentals pillar, preserves the other pillars, and records the previous total score and explanation.
 
 Call it from `/docs` using the `X-Admin-Key` header. It has no request body. Run `POST /data/ingest/fred` first. This is an initial rules-based component, not a full macro model: CPI, Fed policy, yields, market expectations, risk and all non-USD currencies are not yet scored automatically. Review the returned signals and explanation before relying on the score.
+
+
+## Phase 4: official national-release connector (first rollout)
+
+The first national-statistics connector is Eurostat for the euro-area aggregate. `GET /data/national/catalog` lists the connector and planned official providers. The protected `POST /data/ingest/eurostat` endpoint retrieves monthly HICP inflation, monthly unemployment and quarterly real GDP growth observations from Eurostat and stores them in `macro_observations` with the provider, source URL, reporting period and fetch timestamp. The daily GitHub Actions macro workflow calls this endpoint automatically. The connector uses Eurostat's floating-composition euro-area aggregate so the composition follows the euro area as it changes.
+
+These observations are evidence only: this first connector does not alter the EUR score. Eurostat publishes free machine-readable data and updates its datasets twice daily when new data or structural changes are available. The next rollout is to add equivalent official releases for GBP, CHF, JPY, CAD, AUD and NZD. Until those adapters are deployed, their World Bank observations remain annual structural baselines, not timely national-release coverage.
