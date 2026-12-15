@@ -334,17 +334,17 @@ def ingest_fred(series_ids: list[str] | None = None, start_date: str = "2015-01-
 EUROSTAT_SERIES = {
     "prc_hicp_manr": {
         "indicator": "inflation", "frequency": "Monthly",
-        "params": {"freq": "M", "unit": "RCH_A", "coicop": "CP00", "geo": "EA20"},
+        "params": {"freq": "M", "unit": "RCH_A", "coicop": "CP00", "geo": "EA"},
         "units": "Percent year over year",
     },
     "une_rt_m": {
         "indicator": "unemployment_rate", "frequency": "Monthly",
-        "params": {"freq": "M", "unit": "PC_ACT", "age": "Y15-74", "sex": "T", "geo": "EA20"},
+        "params": {"freq": "M", "unit": "PC_ACT", "age": "Y15-74", "sex": "T", "geo": "EA"},
         "units": "Percent of active population",
     },
     "namq_10_gdp": {
         "indicator": "gdp_growth", "frequency": "Quarterly",
-        "params": {"freq": "Q", "unit": "CLV_PCH_PRE", "na_item": "B1GQ", "s_adj": "SCA", "geo": "EA20"},
+        "params": {"freq": "Q", "unit": "CLV_PCH_PRE", "na_item": "B1GQ", "s_adj": "SCA", "geo": "EA"},
         "units": "Percent change quarter over quarter",
     },
 }
@@ -395,6 +395,9 @@ def _jsonstat_time_values(payload):
         elif len(period) == 6 and period[4] == "Q":
             quarter_month = (int(period[5]) - 1) * 3 + 1
             observation_date = f"{period[:4]}-{quarter_month:02d}-01"
+        elif len(period) == 7 and period[4:6] == "-Q":
+            quarter_month = (int(period[6]) - 1) * 3 + 1
+            observation_date = f"{period[:4]}-{quarter_month:02d}-01"
         else:
             continue
         result.append((observation_date, numeric))
@@ -406,7 +409,7 @@ def national_data_catalog():
     return {
         "provider": "Official national statistical agencies",
         "available": [{
-            "currency": "EUR", "provider": "Eurostat", "geography": "EA20 euro-area aggregate",
+            "currency": "EUR", "provider": "Eurostat", "geography": "EA floating-composition euro-area aggregate",
             "series": [{"dataset": code, "indicator": spec["indicator"],
                         "frequency": spec["frequency"], "units": spec["units"]}
                        for code, spec in EUROSTAT_SERIES.items()],
