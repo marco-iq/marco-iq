@@ -747,8 +747,12 @@ def data_status():
     items = []
     for row in rows:
         latest = datetime.strptime(row["latest_observation"], "%Y-%m-%d").date()
-        age = max(0, (today - latest).days)
         frequency = row["frequency"] or "Unknown"
+        # Annual observations are stored as YYYY-01-01 to identify the reporting year.
+        # Measure their age from the end of that year, not from January 1.
+        freshness_date = (latest.replace(month=12, day=31)
+                          if frequency == "Annual" else latest)
+        age = max(0, (today - freshness_date).days)
         limit = limits.get(frequency)
         state = "current" if limit is not None and age <= limit else "stale"
         items.append({"currency": row["currency"], "indicator": row["indicator"],
@@ -761,7 +765,7 @@ def data_status():
         "current_count": sum(1 for x in items if x["status"] == "current"),
         "stale_count": sum(1 for x in items if x["status"] == "stale"),
         "coverage": summary["coverage"], "provider_totals": summary["providers"],
-        "limitations": "Freshness is measured against the latest observation date, not the fetch time. Thresholds vary by reported frequency. Annual World Bank baselines are expected to be older; missing providers are not evidence of a current release."}
+        "limitations": "Freshness is measured against the observation period, not the fetch time. Annual observations stored on January 1 are aged from December 31 of that reporting year. Thresholds vary by frequency; missing providers are not evidence of a current release."}
 
 
 @app.post("/scores/snapshot", dependencies=[Depends(require_admin)])
