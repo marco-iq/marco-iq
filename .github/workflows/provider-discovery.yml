@@ -255,7 +255,8 @@ jobs:
               url=base+urllib.parse.urlencode(params)
               with urllib.request.urlopen(url,timeout=60) as r:
                   payload=json.load(r)
+              values=payload.get("value",{})
+              sample=list(values.items())[:5] if isinstance(values,dict) else values[:5]
               print("AGE",age,"id",payload.get("id"),"size",payload.get("size"),
-                    "value_count",len(payload.get("value",[])),
-                    "first_values",payload.get("value",[])[:5])
+                    "value_count",len(values),"first_values",sample)
           PY
