@@ -327,6 +327,149 @@ def ingest_fred(series_ids: list[str] | None = None, start_date: str = "2015-01-
     return {"saved_or_updated": saved, "series": requested, "provider": "FRED", "fetched_at": fetched_at}
 
 
+
+# Eurostat provides free machine-readable euro-area statistics. These are
+# aggregate euro-area observations, not a claim that every member-country series
+# is identical. Data is stored as evidence only; this endpoint does not change scores.
+EUROSTAT_SERIES = {
+    "prc_hicp_manr": {
+        "indicator": "inflation", "frequency": "Monthly",
+        "params": {"freq": "M", "unit": "RCH_A", "coicop": "CP00", "geo": "EA20"},
+        "units": "Percent year over year",
+    },
+    "une_rt_m": {
+        "indicator": "unemployment_rate", "frequency": "Monthly",
+        "params": {"freq": "M", "unit": "PC_ACT", "age": "Y15-74", "sex": "T", "geo": "EA20"},
+        "units": "Percent of active population",
+    },
+    "namq_10_gdp": {
+        "indicator": "gdp_growth", "frequency": "Quarterly",
+        "params": {"freq": "Q", "unit": "CLV_PCH_PRE", "na_item": "B1GQ", "s_adj": "SCA", "geo": "EA20"},
+        "units": "Percent change quarter over quarter",
+    },
+}
+
+
+def _jsonstat_time_values(payload):
+    """Extract (period, value) pairs from a filtered Eurostat JSON-stat 2.0 response."""
+    if not isinstance(payload, dict) or payload.get("class") != "dataset":
+        raise ValueError("Eurostat response is not a JSON-stat dataset")
+    dimensions = payload.get("id") or []
+    sizes = payload.get("size") or []
+    if len(dimensions) != len(sizes) or "time" not in dimensions:
+        raise ValueError("Eurostat response is missing its time dimension")
+    time_dimension = dimensions.index("time")
+    time_meta = (payload.get("dimension") or {}).get("time", {})
+    time_index = (time_meta.get("category") or {}).get("index", {})
+    time_codes = {int(position): code for code, position in time_index.items()}
+    values = payload.get("value")
+    if isinstance(values, dict):
+        value_items = [(int(k), v) for k, v in values.items()]
+    elif isinstance(values, list):
+        value_items = enumerate(values)
+    else:
+        raise ValueError("Eurostat response has no observation values")
+    total = 1
+    for size in sizes:
+        total *= int(size)
+    result = []
+    for flat_index, raw in value_items:
+        if raw is None or flat_index < 0 or flat_index >= total:
+            continue
+        remainder = int(flat_index)
+        coordinates = [0] * len(sizes)
+        for pos in range(len(sizes) - 1, -1, -1):
+            coordinates[pos] = remainder % int(sizes[pos])
+            remainder //= int(sizes[pos])
+        period = time_codes.get(coordinates[time_dimension])
+        if not period:
+            continue
+        try:
+            numeric = float(raw)
+        except (TypeError, ValueError):
+            continue
+        # Eurostat monthly/quarterly periods are converted to ISO dates so they
+        # fit the existing observation table without inventing a release date.
+        if len(period) == 7 and period[4] == "-":
+            observation_date = period + "-01"
+        elif len(period) == 6 and period[4] == "Q":
+            quarter_month = (int(period[5]) - 1) * 3 + 1
+            observation_date = f"{period[:4]}-{quarter_month:02d}-01"
+        else:
+            continue
+        result.append((observation_date, numeric))
+    return result
+
+
+@app.get("/data/national/catalog")
+def national_data_catalog():
+    return {
+        "provider": "Official national statistical agencies",
+        "available": [{
+            "currency": "EUR", "provider": "Eurostat", "geography": "EA20 euro-area aggregate",
+            "series": [{"dataset": code, "indicator": spec["indicator"],
+                        "frequency": spec["frequency"], "units": spec["units"]}
+                       for code, spec in EUROSTAT_SERIES.items()],
+            "api": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/",
+            "score_updates": False,
+        }],
+        "planned": [
+            {"currency": "GBP", "provider": "UK Office for National Statistics"},
+            {"currency": "CHF", "provider": "Swiss Federal Statistical Office / SNB"},
+            {"currency": "JPY", "provider": "Statistics Bureau of Japan / e-Stat"},
+            {"currency": "CAD", "provider": "Statistics Canada"},
+            {"currency": "AUD", "provider": "Australian Bureau of Statistics"},
+            {"currency": "NZD", "provider": "Stats NZ"},
+        ],
+        "note": "The Eurostat adapter is the first national-release connector. Planned providers are not yet ingested. Source observations are evidence only and do not automatically change currency scores.",
+    }
+
+
+@app.post("/data/ingest/eurostat", dependencies=[Depends(require_admin)])
+def ingest_eurostat():
+    """Fetch latest euro-area HICP, unemployment and GDP observations from Eurostat."""
+    saved = 0
+    results = []
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    base = "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/"
+    try:
+        with httpx.Client(timeout=35, follow_redirects=True) as client:
+            for dataset, spec in EUROSTAT_SERIES.items():
+                params = {**spec["params"], "lang": "EN", "lastTimePeriod": "24"}
+                response = client.get(base + dataset, params=params)
+                response.raise_for_status()
+                payload = response.json()
+                observations = _jsonstat_time_values(payload)
+                if not observations:
+                    results.append({"dataset": dataset, "indicator": spec["indicator"],
+                                    "saved": 0, "status": "no_observations"})
+                    continue
+                source_url = str(response.url)
+                with db() as conn:
+                    for observation_date, value in observations:
+                        conn.execute(text("""INSERT INTO macro_observations
+                            (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
+                            VALUES(:currency,:indicator,:date,:value,:units,:frequency,:source,:url,:fetched)
+                            ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
+                            value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""), {
+                            "currency": "EUR", "indicator": spec["indicator"],
+                            "date": observation_date, "value": value, "units": spec["units"],
+                            "frequency": spec["frequency"], "source": "Eurostat",
+                            "url": source_url, "fetched": fetched_at})
+                        saved += 1
+                results.append({"dataset": dataset, "indicator": spec["indicator"],
+                                "saved": len(observations), "latest_observation": observations[-1][0],
+                                "status": "ok"})
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, "Eurostat rejected a data request: " + str(exc.response.status_code))
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(502, "Eurostat data ingestion failed: " + str(exc))
+    return {"currency": "EUR", "provider": "Eurostat", "saved_or_updated": saved,
+            "fetched_at": fetched_at, "results": results,
+            "score_updates": False,
+            "note": "Euro-area aggregate statistics are stored as evidence only. No currency score is changed automatically."}
+
+
 def _growth_signal(value):
     """Map year-over-year growth into a conservative -5..+5 macro signal."""
     if value >= 4: return 3.0
