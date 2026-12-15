@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: marco-iq-central-bank-automation
+  group: marco-iq-score-automation
   cancel-in-progress: false
 
 jobs:
