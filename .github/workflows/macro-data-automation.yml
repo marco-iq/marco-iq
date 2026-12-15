@@ -57,7 +57,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --max-time 600 \
             -X POST "$API_URL/data/ingest/fred" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output fred-ingest.json
@@ -112,7 +112,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/ingest/eurostat" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output eurostat-ingest.json
@@ -124,7 +124,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/eurostat" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output eurostat-analysis.json
@@ -180,7 +180,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 120 \
             -X POST "$API_URL/data/ingest/ons?series_name=inflation" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output ons-cpi-ingest.json
@@ -197,7 +197,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/ons" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output ons-analysis.json
@@ -244,7 +244,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 3 --retry-all-errors --retry-delay 15 --max-time 300 \
             -X POST "$API_URL/data/ingest/statcan?latest_n=36" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output statcan-ingest.json
@@ -256,7 +256,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 180 \
             -X POST "$API_URL/data/analyze/statcan" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output statcan-analysis.json
@@ -302,7 +302,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 300 \
             -X POST "$API_URL/data/analyze/worldbank" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
@@ -332,7 +332,7 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 240 \
             -X POST "$API_URL/data/ingest/fso-ch" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output fso-ch-ingest.json
@@ -344,7 +344,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/fso-ch" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output fso-ch-analysis.json
@@ -377,7 +377,7 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 240 \
             -X POST "$API_URL/data/ingest/abs" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output abs-au-ingest.json
@@ -389,7 +389,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/abs" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output abs-au-analysis.json
@@ -422,7 +422,7 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 240 \
             -X POST "$API_URL/data/ingest/estat-jp" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output estat-jp-ingest.json
@@ -434,7 +434,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/estat-jp" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output estat-jp-analysis.json
@@ -467,7 +467,7 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 240 \
             -X POST "$API_URL/data/ingest/statsnz" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output statsnz-ingest.json
@@ -479,7 +479,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/statsnz" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output statsnz-analysis.json
@@ -518,7 +518,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/global-yields" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" --output global-yields-analysis.json
@@ -532,7 +532,7 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
-          set -o pipefail
+          set -euo pipefail
           curl --fail --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 180 \
             -X POST "$API_URL/scores/snapshot" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
