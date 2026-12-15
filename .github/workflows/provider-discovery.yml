@@ -184,7 +184,7 @@ jobs:
           month_map={"Mar":3,"Jun":6,"Sep":9,"Sept":9,"Dec":12}
           def extract(raw,row_label):
               decoded=html.unescape(raw)
-              for match in re.finditer(r'"GraphCsvData"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"',decoded,re.S):
+              for match in re.finditer(r'"GraphCsvData"\s*:\s*"((?:\\.|[^"\\])*)"',decoded,re.S):
                   try:
                       csv_text=json.loads('"'+match.group(1)+'"')
                   except (TypeError,ValueError):
