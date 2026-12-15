@@ -625,22 +625,24 @@ def ingest_ons():
                             continue
                         if period:
                             rows.append((period, value))
-                # Keep the latest published observation per period and reject empty series.
-                rows = sorted({period: value for period, value in rows}.items())
+                # Keep the latest ten years per series: enough for macro analysis,
+                # while avoiding thousands of individual database round trips.
+                rows = sorted({period: value for period, value in rows}.items())[-120:]
                 if not rows:
                     results.append({"indicator": indicator, "status": "no_observations"})
                     continue
+                params = [{
+                    "indicator": indicator, "date": period, "value": value,
+                    "units": spec["units"], "frequency": spec["frequency"],
+                    "url": "https://www.ons.gov.uk" + spec["uri"] + "/data",
+                    "fetched": fetched_at,
+                } for period, value in rows]
                 with db() as conn:
-                    for period, value in rows:
-                        conn.execute(text("""INSERT INTO macro_observations
-                            (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
-                            VALUES('GBP',:indicator,:date,:value,:units,:frequency,'UK Office for National Statistics',:url,:fetched)
-                            ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
-                            value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""), {
-                            "indicator": indicator, "date": period, "value": value,
-                            "units": spec["units"], "frequency": spec["frequency"],
-                            "url": "https://www.ons.gov.uk" + spec["uri"] + "/data",
-                            "fetched": fetched_at})
+                    conn.execute(text("""INSERT INTO macro_observations
+                        (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
+                        VALUES('GBP',:indicator,:date,:value,:units,:frequency,'UK Office for National Statistics',:url,:fetched)
+                        ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
+                        value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""), params)
                 saved += len(rows)
                 results.append({"indicator": indicator, "status": "ok",
                                 "saved_or_updated": len(rows), "latest_observation": rows[-1][0]})
