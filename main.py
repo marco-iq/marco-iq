@@ -3,6 +3,7 @@ from pathlib import Path
 from io import BytesIO
 from contextlib import contextmanager
 import hmac
+import csv
 import json
 import os
 
@@ -655,6 +656,72 @@ def ingest_ons():
         raise HTTPException(502, f"ONS data ingestion failed ({type(exc).__name__}): {str(exc)[:240]}")
 
 
+@app.post("/data/ingest/abs", dependencies=[Depends(require_admin)])
+def ingest_abs():
+    """Import official Australian monthly CPI inflation and unemployment series."""
+    base = "https://data.api.abs.gov.au/rest/data/ABS"
+    specs = {
+        "inflation": {"dataset":"CPI","key":"3.10001.10.50.M",
+                      "units":"Percent year over year","frequency":"Monthly"},
+        "unemployment_rate": {"dataset":"LF","key":"M13.3.1599.20.AUS.M",
+                              "units":"Percent","frequency":"Monthly"},
+    }
+    fetched_at=datetime.now(timezone.utc).isoformat()
+    saved=0
+    results=[]
+    try:
+        with httpx.Client(timeout=httpx.Timeout(90.0, connect=20.0),
+                          headers={"User-Agent":"MarcoIQ/1.0",
+                                   "Accept":"application/vnd.sdmx.data+csv;labels=both"}) as client:
+            for indicator,spec in specs.items():
+                url=f"{base},{spec['dataset']}/{spec['key']}"
+                response=client.get(url,params={"startPeriod":"2015-01","format":"csv"})
+                response.raise_for_status()
+                rows=[]
+                reader=csv.DictReader(response.text.splitlines())
+                for point in reader:
+                    period=point.get("TIME_PERIOD: Time Period") or point.get("TIME_PERIOD")
+                    raw=point.get("OBS_VALUE")
+                    try:
+                        date=datetime.strptime(period,"%Y-%m").date().isoformat()
+                        value=float(raw)
+                    except (TypeError,ValueError):
+                        continue
+                    rows.append((date,value))
+                rows=sorted({date:value for date,value in rows}.items())[-120:]
+                if not rows:
+                    results.append({"indicator":indicator,"status":"no_observations"})
+                    continue
+                with db() as conn:
+                    for period,value in rows:
+                        conn.execute(text("""INSERT INTO macro_observations
+                            (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
+                            VALUES('AUD',:indicator,:date,:value,:units,:frequency,
+                            'Australian Bureau of Statistics Data API',:url,:fetched)
+                            ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
+                            value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""),{
+                            "indicator":indicator,"date":period,"value":value,
+                            "units":spec["units"],"frequency":spec["frequency"],
+                            "url":str(response.url),"fetched":fetched_at})
+                saved+=len(rows)
+                results.append({"indicator":indicator,"status":"ok",
+                                "saved_or_updated":len(rows),
+                                "latest_observation":rows[-1][0],
+                                "latest_value":rows[-1][1]})
+        if saved==0:
+            raise ValueError("ABS returned no usable CPI or unemployment observations")
+        return {"currency":"AUD","provider":"Australian Bureau of Statistics",
+                "saved_or_updated":saved,"results":results,"fetched_at":fetched_at,
+                "score_updates":True,
+                "note":"Headline All Groups CPI year-over-year change and Australia-wide seasonally adjusted unemployment are imported monthly. A separate AUD analyzer combines these with annual World Bank GDP."}
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502,"ABS rejected a data request: "+str(exc.response.status_code))
+    except (httpx.HTTPError,ValueError,KeyError,TypeError) as exc:
+        raise HTTPException(502,"ABS data ingestion failed: "+str(exc))
+    except Exception as exc:
+        raise HTTPException(502,f"ABS data ingestion failed ({type(exc).__name__}): {str(exc)[:240]}")
+
+
 @app.post("/data/ingest/fso-ch", dependencies=[Depends(require_admin)])
 def ingest_fso_ch():
     """Import Swiss FSO monthly CPI and quarterly ILO unemployment observations."""
@@ -810,6 +877,78 @@ def analyze_ons():
                 "inflation_yoy":latest_inflation,"inflation_momentum_pp":momentum,
                 "explanation":explanation,
                 "warning":"Provisional rules-based score. GDP is annual World Bank data; this is not a full BoE expectations or yield-spread model."}
+
+
+@app.post("/data/analyze/abs", dependencies=[Depends(require_admin)])
+def analyze_abs():
+    """Update AUD fundamentals and inflation pillars from official ABS data."""
+    with db() as conn:
+        unemployment=conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='AUD' AND indicator='unemployment_rate'
+              AND source='Australian Bureau of Statistics Data API'
+            ORDER BY observation_date DESC LIMIT 3""")).mappings().all()
+        inflation=conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='AUD' AND indicator='inflation'
+              AND source='Australian Bureau of Statistics Data API'
+            ORDER BY observation_date DESC LIMIT 4""")).mappings().all()
+        gdp=conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='AUD' AND indicator='gdp_growth' AND source='World Bank WDI'
+            ORDER BY observation_date DESC LIMIT 1""")).mappings().first()
+        if len(unemployment)<2 or not inflation or not gdp:
+            return {"currency":"AUD","status":"insufficient_data",
+                    "requirements":{"monthly_unemployment_observations":2,
+                                    "monthly_cpi_inflation_observations":1,
+                                    "worldbank_gdp_observation":True},
+                    "available":{"unemployment":len(unemployment),
+                                 "inflation":len(inflation),"gdp":bool(gdp)},
+                    "score_updates":False}
+        latest_u=float(unemployment[0]["value"])
+        prior_u=float(unemployment[1]["value"])
+        delta_u=latest_u-prior_u
+        unemployment_signal=(2.0 if delta_u<=-0.5 else
+                             1.0 if delta_u<=-0.2 else
+                             -2.0 if delta_u>=0.5 else
+                             -1.0 if delta_u>=0.2 else 0.0)
+        gdp_value=float(gdp["value"])
+        gdp_signal=_growth_signal(gdp_value)
+        fundamentals=round((unemployment_signal+gdp_signal)/2.0,2)
+        latest_inflation=float(inflation[0]["value"])
+        # RBA target band is 2-3% over time; this scores policy pressure.
+        inflation_signal=(2.0 if latest_inflation>=4.0 else
+                          1.0 if latest_inflation>=3.0 else
+                          0.0 if latest_inflation>=2.0 else
+                          -1.0 if latest_inflation>=1.5 else -2.0)
+        prior_inflation=float(inflation[1]["value"]) if len(inflation)>=2 else None
+        momentum=latest_inflation-prior_inflation if prior_inflation is not None else None
+        score_row=conn.execute(text("SELECT pillars FROM scores WHERE currency='AUD'")).mappings().first()
+        pillars=json.loads(score_row["pillars"]) if score_row else {k:0 for k in PILLARS}
+        previous=weighted(pillars)
+        pillars["fundamentals"]=fundamentals
+        pillars["inflation"]=inflation_signal
+        now=datetime.now(timezone.utc).isoformat()
+        explanation=(
+            "Provisional AUD national-data assessment. "
+            f"Fundamentals combine annual World Bank GDP growth ({gdp_value:.2f}% in {gdp['observation_date'][:4]}, "
+            f"signal {gdp_signal:+.1f}) and monthly ABS unemployment "
+            f"({latest_u:.2f}% versus {prior_u:.2f}%, signal {unemployment_signal:+.1f}). "
+            f"ABS All Groups CPI inflation is {latest_inflation:.2f}% y/y; policy-pressure signal "
+            f"{inflation_signal:+.1f} relative to the RBA's 2-3% target band. "
+            + (f"Inflation changed {momentum:+.2f} percentage points from the prior month. "
+               if momentum is not None else "")
+            + "GDP remains annual and delayed; AUD yields and RBA guidance are assessed separately."
+        )
+        conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+            updated_at=:updated,explanation=:explanation WHERE currency='AUD'"""),{
+            "pillars":json.dumps(pillars),"previous":previous,"updated":now,
+            "explanation":explanation})
+        return {"currency":"AUD","status":"updated",
+                "fundamentals_score":fundamentals,"inflation_score":inflation_signal,
+                "previous_total_score":previous,"new_total_score":weighted(pillars),
+                "stance":stance(weighted(pillars)),
+                "signals":{"gdp_growth":gdp_signal,"unemployment_change":unemployment_signal},
+                "inflation_yoy":latest_inflation,"inflation_momentum_pp":momentum,
+                "explanation":explanation,
+                "warning":"Provisional rules-based score. GDP is annual World Bank data; this is not a complete RBA expectations or yield-spread model."}
 
 
 @app.post("/data/analyze/fso-ch", dependencies=[Depends(require_admin)])
@@ -990,13 +1129,19 @@ def national_data_catalog():
             "api": "https://dam-api.bfs.admin.ch/hub/api/dam/assets/{asset_id}/master",
             "score_updates": True,
             "score_update_method": "Separate /data/analyze/fso-ch endpoint updates CHF fundamentals and inflation from official FSO CPI and ILO unemployment data plus annual World Bank GDP.",
+        }, {
+            "currency": "AUD", "provider": "Australian Bureau of Statistics", "geography": "Australia",
+            "series": [{"dataset": "CPI", "series_key": "3.10001.10.50.M", "indicator": "inflation", "frequency": "Monthly", "units": "Percent year over year"},
+                       {"dataset": "LF", "series_key": "M13.3.1599.20.AUS.M", "indicator": "unemployment_rate", "frequency": "Monthly", "units": "Percent, seasonally adjusted"}],
+            "api": "https://data.api.abs.gov.au/rest/data/",
+            "score_updates": True,
+            "score_update_method": "Separate /data/analyze/abs endpoint updates AUD fundamentals and inflation from official monthly CPI/unemployment plus annual World Bank GDP.",
         }],
         "planned": [
             {"currency": "JPY", "provider": "Statistics Bureau of Japan / e-Stat"},
-            {"currency": "AUD", "provider": "Australian Bureau of Statistics"},
             {"currency": "NZD", "provider": "Stats NZ"},
         ],
-        "note": "Eurostat observations are evidence-only. ONS, Statistics Canada and Swiss FSO observations feed separate provisional GBP/CAD/CHF analyzers. JPY, AUD and NZD national-provider integrations remain planned.",
+        "note": "Eurostat observations are evidence-only. ONS, Statistics Canada, Swiss FSO and ABS observations feed separate provisional GBP/CAD/CHF/AUD analyzers. JPY and NZD national-provider integrations remain planned.",
     }
 
 
