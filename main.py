@@ -359,9 +359,9 @@ def ingest_fred(series_ids: list[str] | None = None, start_date: str | None = No
 # aggregate euro-area observations, not a claim that every member-country series
 # is identical. Data is stored as evidence only; this endpoint does not change scores.
 EUROSTAT_SERIES = {
-    "prc_hicp_manr": {
+    "prc_hicp_minr": {
         "indicator": "inflation", "frequency": "Monthly",
-        "params": {"freq": "M", "unit": "RCH_A", "coicop": "CP00", "geo": "EA"},
+        "params": {"freq": "M", "unit": "RCH_A", "coicop18": "TOTAL", "geo": "EA21"},
         "units": "Percent year over year",
     },
     "une_rt_m": {
@@ -371,7 +371,7 @@ EUROSTAT_SERIES = {
     },
     "namq_10_gdp": {
         "indicator": "gdp_growth", "frequency": "Quarterly",
-        "params": {"freq": "Q", "unit": "CLV_PCH_PRE", "na_item": "B1GQ", "s_adj": "SCA", "geo": "EA"},
+        "params": {"freq": "Q", "unit": "CLV_PCH_PRE", "na_item": "B1GQ", "s_adj": "SCA", "geo": "EA21"},
         "units": "Percent change quarter over quarter",
     },
 }
@@ -1425,7 +1425,7 @@ def national_data_catalog():
     return {
         "provider": "Official national statistical agencies",
         "available": [{
-            "currency": "EUR", "provider": "Eurostat", "geography": "EA floating aggregate for HICP/GDP; EA21 for unemployment",
+            "currency": "EUR", "provider": "Eurostat", "geography": "EA21 (21-country euro-area aggregate)",
             "series": [{"dataset": code, "indicator": spec["indicator"],
                         "frequency": spec["frequency"], "units": spec["units"]}
                        for code, spec in EUROSTAT_SERIES.items()],
