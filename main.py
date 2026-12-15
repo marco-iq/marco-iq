@@ -77,6 +77,10 @@ def init():
             value FLOAT NOT NULL, units TEXT NOT NULL DEFAULT '', frequency TEXT NOT NULL DEFAULT '',
             source TEXT NOT NULL, source_url TEXT NOT NULL DEFAULT '', fetched_at TEXT NOT NULL,
             PRIMARY KEY(currency, indicator, observation_date, source))"""))
+        conn.execute(text("""CREATE TABLE IF NOT EXISTS score_snapshots (
+            snapshot_date TEXT NOT NULL, currency TEXT NOT NULL, score FLOAT NOT NULL,
+            stance TEXT NOT NULL, pillars TEXT NOT NULL, created_at TEXT NOT NULL,
+            PRIMARY KEY(snapshot_date, currency))"""))
         now = datetime.now(timezone.utc).isoformat()
         for cur in CURRENCIES:
             conn.execute(text("INSERT INTO scores(currency,pillars,updated_at) VALUES(:currency,:pillars,:updated_at) ON CONFLICT(currency) DO NOTHING"),
@@ -726,6 +730,78 @@ def _data_status_summary(conn):
         "providers": providers, "fred_configured": bool(os.getenv("FRED_API_KEY")),
         "currencies": currencies,
         "limitations": "FRED observations currently cover US macro and risk proxies; World Bank observations are annual baselines; central-bank assessments are manually submitted. A configured provider key does not mean every currency or pillar has a live feed."}
+
+
+@app.get("/data/status")
+def data_status():
+    """Return source-level observation freshness using frequency-aware age limits."""
+    today = datetime.now(timezone.utc).date()
+    limits = {"Daily": 7, "Weekly": 18, "Monthly": 65, "Quarterly": 160, "Annual": 550}
+    with db() as conn:
+        rows = conn.execute(text("""SELECT currency,indicator,source,frequency,
+            COUNT(*) AS observations,MAX(observation_date) AS latest_observation,
+            MAX(fetched_at) AS last_fetched
+            FROM macro_observations GROUP BY currency,indicator,source,frequency
+            ORDER BY currency,source,indicator""")).mappings().all()
+        summary = _data_status_summary(conn)
+    items = []
+    for row in rows:
+        latest = datetime.strptime(row["latest_observation"], "%Y-%m-%d").date()
+        age = max(0, (today - latest).days)
+        frequency = row["frequency"] or "Unknown"
+        limit = limits.get(frequency)
+        state = "current" if limit is not None and age <= limit else "stale"
+        items.append({"currency": row["currency"], "indicator": row["indicator"],
+            "provider": row["source"], "frequency": frequency,
+            "observations": int(row["observations"]), "latest_observation": row["latest_observation"],
+            "last_fetched": row["last_fetched"], "age_days": age, "status": state,
+            "freshness_limit_days": limit})
+    return {"checked_at": datetime.now(timezone.utc).isoformat(),
+        "sources": items, "source_count": len(items),
+        "current_count": sum(1 for x in items if x["status"] == "current"),
+        "stale_count": sum(1 for x in items if x["status"] == "stale"),
+        "coverage": summary["coverage"], "provider_totals": summary["providers"],
+        "limitations": "Freshness is measured against the latest observation date, not the fetch time. Thresholds vary by reported frequency. Annual World Bank baselines are expected to be older; missing providers are not evidence of a current release."}
+
+
+@app.post("/scores/snapshot", dependencies=[Depends(require_admin)])
+def save_score_snapshot():
+    """Save one daily historical score per currency; repeated runs replace that day's row."""
+    now = datetime.now(timezone.utc)
+    snapshot_date = now.date().isoformat()
+    saved = 0
+    with db() as conn:
+        rows = conn.execute(text("SELECT currency,pillars FROM scores ORDER BY currency")).mappings().all()
+        for row in rows:
+            pillars = json.loads(row["pillars"])
+            conn.execute(text("""INSERT INTO score_snapshots
+                (snapshot_date,currency,score,stance,pillars,created_at)
+                VALUES(:date,:currency,:score,:stance,:pillars,:created)
+                ON CONFLICT(snapshot_date,currency) DO UPDATE SET
+                score=:score,stance=:stance,pillars=:pillars,created_at=:created"""), {
+                "date": snapshot_date, "currency": row["currency"],
+                "score": weighted(pillars), "stance": stance(weighted(pillars)),
+                "pillars": json.dumps(pillars), "created": now.isoformat()})
+            saved += 1
+    return {"saved": saved, "snapshot_date": snapshot_date, "status": "ok"}
+
+
+@app.get("/scores/history")
+def get_score_history(currency: str | None = None, days: int = 30):
+    days = max(1, min(365, days))
+    params = {"limit": days * (1 if currency else len(CURRENCIES))}
+    clause = ""
+    if currency:
+        cur = currency.upper()
+        if cur not in CURRENCIES:
+            raise HTTPException(400, "Unsupported currency")
+        clause = "WHERE currency=:currency"
+        params["currency"] = cur
+    with db() as conn:
+        rows = conn.execute(text("SELECT * FROM score_snapshots " + clause +
+            " ORDER BY snapshot_date DESC,currency LIMIT :limit"), params).mappings().all()
+    return {"history": [dict(r) for r in rows], "count": len(rows), "days_requested": days,
+        "note": "Historical records begin when the automated daily snapshot job first runs; no earlier history is fabricated."}
 
 
 @app.get("/health")
