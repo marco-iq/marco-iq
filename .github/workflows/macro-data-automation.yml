@@ -47,6 +47,15 @@ jobs:
             echo
           done
 
+      - name: Save daily currency score history
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 180 \
+            -X POST "$API_URL/scores/snapshot" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
+
       - name: Publish USD refresh summary
         if: always()
         run: |
