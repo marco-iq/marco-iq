@@ -1,6 +1,7 @@
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from io import BytesIO
+from html import unescape
 from contextlib import contextmanager
 import hmac
 import csv
@@ -656,6 +657,88 @@ def ingest_ons():
         raise HTTPException(502, f"ONS data ingestion failed ({type(exc).__name__}): {str(exc)[:240]}")
 
 
+@app.post("/data/ingest/statsnz", dependencies=[Depends(require_admin)])
+def ingest_statsnz():
+    """Import Stats NZ quarterly CPI and seasonally adjusted unemployment from public indicator pages."""
+    pages={
+        "inflation":{"url":"https://www.stats.govt.nz/indicators/consumers-price-index-cpi/",
+                     "row":"CPI all groups (annual)","units":"Percent year over year"},
+        "unemployment_rate":{"url":"https://www.stats.govt.nz/indicators/unemployment-rate/",
+                             "row":"Total","units":"Percent"},
+    }
+    fetched_at=datetime.now(timezone.utc).isoformat()
+    month_map={"Mar":3,"Jun":6,"Sep":9,"Sept":9,"Dec":12}
+    def extract_series(page_text,row_label):
+        decoded=unescape(page_text)
+        for match in re.finditer(r'"GraphCsvData"\s*:\s*"((?:\\.|[^"\\])*)"',decoded,re.S):
+            try:
+                csv_text=json.loads('"'+match.group(1)+'"')
+            except (TypeError,ValueError):
+                continue
+            if row_label not in csv_text:
+                continue
+            table=list(csv.reader(csv_text.splitlines()))
+            if not table:
+                continue
+            headers=table[0]
+            target=next((row for row in table[1:] if row and row[0].strip()==row_label),None)
+            if target is None:
+                continue
+            observations=[]
+            for label,value in zip(headers[1:],target[1:]):
+                try:
+                    month_text,year_text=label.strip().split("-")
+                    month=month_map[month_text]
+                    year=2000+int(year_text)
+                    period=f"{year:04d}-{month:02d}-01"
+                    observations.append((period,float(value)))
+                except (KeyError,TypeError,ValueError):
+                    continue
+            if observations:
+                return sorted(observations)
+        raise ValueError(f"Stats NZ page did not expose the expected '{row_label}' time series")
+
+    try:
+        with httpx.Client(timeout=httpx.Timeout(90.0,connect=20.0),
+                          headers={"User-Agent":"MarcoIQ/1.0","Accept":"text/html,application/xhtml+xml"}) as client:
+            parsed={}
+            for indicator,spec in pages.items():
+                response=client.get(spec["url"])
+                response.raise_for_status()
+                rows=extract_series(response.text,spec["row"])[-120:]
+                parsed[indicator]=(rows,spec)
+        saved=0
+        results=[]
+        with db() as conn:
+            for indicator,(rows,spec) in parsed.items():
+                for period,value in rows:
+                    conn.execute(text("""INSERT INTO macro_observations
+                        (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
+                        VALUES('NZD',:indicator,:date,:value,:units,'Quarterly',
+                        'Stats NZ official indicator pages',:url,:fetched)
+                        ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
+                        value=:value,units=:units,frequency='Quarterly',source_url=:url,fetched_at=:fetched"""),{
+                        "indicator":indicator,"date":period,"value":value,
+                        "units":spec["units"],"url":spec["url"],"fetched":fetched_at})
+                saved+=len(rows)
+                results.append({"indicator":indicator,"status":"ok",
+                                "saved_or_updated":len(rows),
+                                "latest_observation":rows[-1][0],
+                                "latest_value":rows[-1][1],"frequency":"Quarterly"})
+        if saved==0:
+            raise ValueError("Stats NZ returned no usable CPI or unemployment observations")
+        return {"currency":"NZD","provider":"Stats NZ",
+                "saved_or_updated":saved,"results":results,"fetched_at":fetched_at,
+                "score_updates":True,
+                "note":"Quarterly CPI annual change and seasonally adjusted unemployment are extracted from Stats NZ's public indicator pages. No API key is required; a separate NZD analyzer combines them with annual World Bank GDP."}
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502,"Stats NZ rejected a data request: "+str(exc.response.status_code))
+    except (httpx.HTTPError,ValueError,KeyError,TypeError) as exc:
+        raise HTTPException(502,"Stats NZ data ingestion failed: "+str(exc))
+    except Exception as exc:
+        raise HTTPException(502,f"Stats NZ data ingestion failed ({type(exc).__name__}): {str(exc)[:240]}")
+
+
 @app.post("/data/ingest/estat-jp", dependencies=[Depends(require_admin)])
 def ingest_estat_jp():
     """Import Japan monthly all-items CPI and seasonally adjusted unemployment."""
@@ -967,6 +1050,78 @@ def analyze_ons():
                 "inflation_yoy":latest_inflation,"inflation_momentum_pp":momentum,
                 "explanation":explanation,
                 "warning":"Provisional rules-based score. GDP is annual World Bank data; this is not a full BoE expectations or yield-spread model."}
+
+
+@app.post("/data/analyze/statsnz", dependencies=[Depends(require_admin)])
+def analyze_statsnz():
+    """Update NZD fundamentals and inflation pillars from official Stats NZ data."""
+    with db() as conn:
+        unemployment=conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='NZD' AND indicator='unemployment_rate'
+              AND source='Stats NZ official indicator pages'
+            ORDER BY observation_date DESC LIMIT 3""")).mappings().all()
+        inflation=conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='NZD' AND indicator='inflation'
+              AND source='Stats NZ official indicator pages'
+            ORDER BY observation_date DESC LIMIT 4""")).mappings().all()
+        gdp=conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='NZD' AND indicator='gdp_growth' AND source='World Bank WDI'
+            ORDER BY observation_date DESC LIMIT 1""")).mappings().first()
+        if len(unemployment)<2 or not inflation or not gdp:
+            return {"currency":"NZD","status":"insufficient_data",
+                    "requirements":{"quarterly_unemployment_observations":2,
+                                    "quarterly_cpi_inflation_observations":1,
+                                    "worldbank_gdp_observation":True},
+                    "available":{"unemployment":len(unemployment),
+                                 "inflation":len(inflation),"gdp":bool(gdp)},
+                    "score_updates":False}
+        latest_u=float(unemployment[0]["value"])
+        prior_u=float(unemployment[1]["value"])
+        delta_u=latest_u-prior_u
+        unemployment_signal=(2.0 if delta_u<=-0.5 else
+                             1.0 if delta_u<=-0.2 else
+                             -2.0 if delta_u>=0.5 else
+                             -1.0 if delta_u>=0.2 else 0.0)
+        gdp_value=float(gdp["value"])
+        gdp_signal=_growth_signal(gdp_value)
+        fundamentals=round((unemployment_signal+gdp_signal)/2.0,2)
+        latest_inflation=float(inflation[0]["value"])
+        # RBNZ target band is 1-3% over the medium term; this scores policy pressure.
+        inflation_signal=(2.0 if latest_inflation>=4.0 else
+                          1.0 if latest_inflation>=3.0 else
+                          0.0 if latest_inflation>=1.0 else
+                          -1.0 if latest_inflation>=0.5 else -2.0)
+        prior_inflation=float(inflation[1]["value"]) if len(inflation)>=2 else None
+        momentum=latest_inflation-prior_inflation if prior_inflation is not None else None
+        score_row=conn.execute(text("SELECT pillars FROM scores WHERE currency='NZD'")).mappings().first()
+        pillars=json.loads(score_row["pillars"]) if score_row else {k:0 for k in PILLARS}
+        previous=weighted(pillars)
+        pillars["fundamentals"]=fundamentals
+        pillars["inflation"]=inflation_signal
+        now=datetime.now(timezone.utc).isoformat()
+        explanation=(
+            "Provisional NZD national-data assessment. "
+            f"Fundamentals combine annual World Bank GDP growth ({gdp_value:.2f}% in {gdp['observation_date'][:4]}, "
+            f"signal {gdp_signal:+.1f}) and quarterly seasonally adjusted Stats NZ unemployment "
+            f"({latest_u:.2f}% versus {prior_u:.2f}%, signal {unemployment_signal:+.1f}). "
+            f"Stats NZ all-groups CPI inflation is {latest_inflation:.2f}% y/y; policy-pressure signal "
+            f"{inflation_signal:+.1f} relative to the RBNZ's 1-3% target band. "
+            + (f"Inflation changed {momentum:+.2f} percentage points from the prior quarter. "
+               if momentum is not None else "")
+            + "GDP remains annual and delayed; NZD yields and RBNZ guidance are assessed separately."
+        )
+        conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+            updated_at=:updated,explanation=:explanation WHERE currency='NZD'"""),{
+            "pillars":json.dumps(pillars),"previous":previous,"updated":now,
+            "explanation":explanation})
+        return {"currency":"NZD","status":"updated",
+                "fundamentals_score":fundamentals,"inflation_score":inflation_signal,
+                "previous_total_score":previous,"new_total_score":weighted(pillars),
+                "stance":stance(weighted(pillars)),
+                "signals":{"gdp_growth":gdp_signal,"unemployment_change":unemployment_signal},
+                "inflation_yoy":latest_inflation,"inflation_momentum_pp":momentum,
+                "explanation":explanation,
+                "warning":"Provisional rules-based score. GDP is annual World Bank data; this is not a complete RBNZ expectations or yield-spread model."}
 
 
 @app.post("/data/analyze/estat-jp", dependencies=[Depends(require_admin)])
@@ -1306,11 +1461,16 @@ def national_data_catalog():
             "score_updates": True,
             "score_update_method": "Separate /data/analyze/estat-jp endpoint updates JPY fundamentals and inflation from official monthly CPI and seasonally adjusted unemployment plus annual World Bank GDP.",
             "attribution": "This service uses the API feature of Statistics Dashboard, but the contents of this service are not guaranteed by the Statistics Bureau of Japan.",
+        }, {
+            "currency": "NZD", "provider": "Stats NZ", "geography": "New Zealand",
+            "series": [{"indicator": "inflation", "frequency": "Quarterly", "units": "Percent year over year", "series": "CPI all groups (annual)"},
+                       {"indicator": "unemployment_rate", "frequency": "Quarterly", "units": "Percent, seasonally adjusted", "series": "Total"}],
+            "api": "https://www.stats.govt.nz/indicators/",
+            "score_updates": True,
+            "score_update_method": "Separate /data/analyze/statsnz endpoint updates NZD fundamentals and inflation from official quarterly CPI/unemployment indicators plus annual World Bank GDP.",
         }],
-        "planned": [
-            {"currency": "NZD", "provider": "Stats NZ"},
-        ],
-        "note": "Eurostat observations are evidence-only. ONS, Statistics Canada, Swiss FSO, ABS and Japan Statistics Dashboard observations feed separate provisional GBP/CAD/CHF/AUD/JPY analyzers. NZD national-provider integration remains planned.",
+        "planned": [],
+        "note": "Eurostat observations are evidence-only. ONS, Statistics Canada, Swiss FSO, ABS, Japan Statistics Dashboard and Stats NZ observations feed separate provisional GBP/CAD/CHF/AUD/JPY/NZD analyzers.",
     }
 
 
