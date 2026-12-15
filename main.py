@@ -170,7 +170,7 @@ def get_central_banks():
             JOIN (SELECT currency, MAX(id) AS latest_id FROM central_bank_assessments GROUP BY currency) latest
             ON a.id=latest.latest_id ORDER BY a.currency""")).mappings().all()
     return {"assessments": [dict(r) for r in rows], "count": len(rows),
-            "note": "Latest manually verified assessment per currency. This endpoint does not fetch central-bank data automatically."}
+            "note": "Latest recorded assessment per currency; entries may be manually verified or narrowly auto-applied from explicit official rate-action releases."}
 
 
 @app.get("/central-banks/history")
