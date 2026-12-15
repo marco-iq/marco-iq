@@ -281,7 +281,7 @@ def get_observations(currency: str | None = None, indicator: str | None = None, 
     return {"observations": [dict(r) for r in rows], "count": len(rows)}
 
 @app.post("/data/ingest/fred", dependencies=[Depends(require_admin)])
-def ingest_fred(series_ids: list[str] | None = None, start_date: str = "2015-01-01"):
+def ingest_fred(series_ids: list[str] | None = None, start_date: str | None = None):
     api_key = os.getenv("FRED_API_KEY", "").strip()
     if not api_key:
         raise HTTPException(503, "FRED_API_KEY is not configured on the backend")
@@ -289,42 +289,65 @@ def ingest_fred(series_ids: list[str] | None = None, start_date: str = "2015-01-
     unknown = [sid for sid in requested if sid not in FRED_SERIES]
     if unknown:
         raise HTTPException(400, "Unsupported FRED series: " + ", ".join(unknown))
-    if len(start_date) != 10:
+    if start_date is not None and (len(start_date) != 10 or start_date[4:5] != "-" or start_date[7:8] != "-"):
         raise HTTPException(400, "start_date must use YYYY-MM-DD")
     saved = 0
+    series_results = []
     fetched_at = datetime.now(timezone.utc).isoformat()
     try:
-        with httpx.Client(timeout=25) as client:
+        with httpx.Client(timeout=httpx.Timeout(20.0, connect=8.0), limits=httpx.Limits(max_connections=4)) as client:
             for sid in requested:
+                currency, indicator, units, frequency = FRED_SERIES[sid]
+                # Incremental refresh: overlap the latest stored point by 90 days
+                # so recent revisions are picked up without re-downloading a decade.
+                if start_date:
+                    series_start = start_date
+                else:
+                    with db() as conn:
+                        latest = conn.execute(text("""SELECT MAX(observation_date)
+                            FROM macro_observations
+                            WHERE currency=:currency AND indicator=:indicator AND source='FRED'"""),
+                            {"currency": currency, "indicator": indicator}).scalar()
+                    if latest:
+                        latest_date = datetime.strptime(str(latest)[:10], "%Y-%m-%d").date()
+                        series_start = max(datetime(2015, 1, 1).date(),
+                                           latest_date - timedelta(days=90)).isoformat()
+                    else:
+                        series_start = "2015-01-01"
                 response = client.get("https://api.stlouisfed.org/fred/series/observations", params={
                     "series_id": sid, "api_key": api_key, "file_type": "json",
-                    "observation_start": start_date, "sort_order": "asc"})
+                    "observation_start": series_start, "sort_order": "asc"})
                 response.raise_for_status()
                 payload = response.json()
-                currency, indicator, units, frequency = FRED_SERIES[sid]
-                with db() as conn:
-                    for obs in payload.get("observations", []):
-                        raw = obs.get("value")
-                        if raw in (None, "", "."):
-                            continue
-                        try:
-                            value = float(raw)
-                        except (TypeError, ValueError):
-                            continue
+                rows = []
+                for obs in payload.get("observations", []):
+                    raw = obs.get("value")
+                    if raw in (None, "", "."):
+                        continue
+                    try:
+                        value = float(raw)
+                    except (TypeError, ValueError):
+                        continue
+                    rows.append({
+                        "currency": currency, "indicator": indicator, "date": obs["date"],
+                        "value": value, "units": units, "frequency": frequency, "source": "FRED",
+                        "url": "https://fred.stlouisfed.org/series/" + sid, "fetched": fetched_at})
+                if rows:
+                    with db() as conn:
                         conn.execute(text("""INSERT INTO macro_observations
                             (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
                             VALUES(:currency,:indicator,:date,:value,:units,:frequency,:source,:url,:fetched)
                             ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
-                            value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""), {
-                            "currency": currency, "indicator": indicator, "date": obs["date"],
-                            "value": value, "units": units, "frequency": frequency, "source": "FRED",
-                            "url": "https://fred.stlouisfed.org/series/" + sid, "fetched": fetched_at})
-                        saved += 1
+                            value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""), rows)
+                saved += len(rows)
+                series_results.append({"series_id": sid, "start_date": series_start, "saved_or_updated": len(rows)})
     except httpx.HTTPStatusError as exc:
         raise HTTPException(502, "FRED rejected the request: " + str(exc.response.status_code))
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(502, "FRED data request failed: " + str(exc))
-    return {"saved_or_updated": saved, "series": requested, "provider": "FRED", "fetched_at": fetched_at}
+    return {"saved_or_updated": saved, "series": requested, "series_results": series_results,
+            "mode": "incremental_90_day_revision_window" if not start_date else "full_refresh_from_requested_date",
+            "provider": "FRED", "fetched_at": fetched_at}
 
 
 
