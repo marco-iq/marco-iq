@@ -74,6 +74,11 @@ textarea{width:100%;min-height:76px}
   <div class="notice" id="qualificationRule"></div>
   <h3>Central-bank policy monitor</h3>
   <div class="scroll"><table><thead><tr><th>Currency</th><th>Central bank</th><th>Latest rate</th><th>Decision / catalyst</th><th>Tone</th></tr></thead><tbody id="policyRows"></tbody></table></div>
+  <h3 style="margin-top:18px">Endogenous currency monitor — eight economies</h3>
+  <p class="small">Live weighted scores and pillar readings from the connected Marco IQ backend. Previous-score deltas are shown only when the backend provides a prior score.</p>
+  <div class="scroll"><table><thead><tr><th>Currency</th><th>Fundamentals</th><th>Central bank</th><th>Yields</th><th>Inflation/jobs</th><th>Risk</th><th>Previous</th><th>Current</th><th>Change</th></tr></thead><tbody id="endogenousRows"></tbody></table></div>
+  <h3 style="margin-top:18px">Executive summary & pair shortlist</h3>
+  <div id="executiveSummary" class="small"></div>
   <h3 style="margin-top:18px">Latest macro developments</h3>
   <div class="scroll"><table><thead><tr><th>Currency</th><th>Date</th><th>Release</th><th>Result</th><th>Institutional interpretation</th></tr></thead><tbody id="macroRows"></tbody></table></div>
   <h3 style="margin-top:18px">Exogenous risk monitor</h3><div id="exoRows" class="small"></div>
@@ -158,6 +163,12 @@ function renderInstitutionalReview(){
  $('reviewStatus').textContent='Partial • verified snapshot';
  $('reviewAsOf').textContent='As of '+d.as_of+' • '+d.period;
  $('qualificationRule').textContent=d.qualification.rule+' '+d.qualification.current;
+ const ordered=codes.map(c=>({c,now:score(c),prev:Number(scores[c].previous||0),pillars:scores[c]})).sort((a,b)=>b.now-a.now);
+ $('endogenousRows').innerHTML=ordered.map(x=>'<tr><td><b>'+x.c+'</b></td><td>'+fmt(Number(x.pillars.fundamentals||0))+'</td><td>'+fmt(Number(x.pillars.central||0))+'</td><td>'+fmt(Number(x.pillars.yields||0))+'</td><td>'+fmt(Number(x.pillars.inflation||0))+'</td><td>'+fmt(Number(x.pillars.risk||0))+'</td><td>'+fmt(x.prev)+'</td><td class="score '+cls(x.now)+'">'+fmt(x.now)+'</td><td>'+fmt(x.now-x.prev)+'</td></tr>').join('');
+ const allPairs=(pairData.length?pairData.map(x=>({p:x.pair,s:Number(x.relative_score)})):pairs.map(p=>({p,s:score(p.slice(0,3))-score(p.slice(3))})));
+ const nonUsd=allPairs.filter(x=>!x.p.includes('USD')).sort((a,b)=>b.s-a.s);
+ const long=nonUsd[0],short=nonUsd[nonUsd.length-1],best=ordered[0],weak=ordered[ordered.length-1];
+ $('executiveSummary').innerHTML='<p><b>Strongest currency:</b> '+best.c+' ('+fmt(best.now)+') • <b>Weakest:</b> '+weak.c+' ('+fmt(weak.now)+').</p><p><b>Highest relative cross:</b> '+(long?long.p+' ('+fmt(long.s)+')':'Pending')+' • <b>Lowest relative cross:</b> '+(short?short.p+' ('+fmt(short.s)+')':'Pending')+'. These are macro score rankings, not trade entries.</p><p><b>Biggest risk / qualification:</b> '+escapeHtml(d.qualification.current)+' COT, price structure and volatility confirmation remain incomplete; no GREEN signal is authorized.</p><p><b>Next action:</b> review upcoming central-bank decisions and refresh macro data; do not promote a pair until the missing confirmation layers are populated.</p>';
  $('policyRows').innerHTML=Object.entries(d.policy).map(([c,x])=>'<tr><td><b>'+c+'</b></td><td>'+escapeHtml(x.bank)+'</td><td>'+escapeHtml(x.rate)+'</td><td>'+escapeHtml(x.decision)+' • '+escapeHtml(x.vote)+'</td><td>'+escapeHtml(x.tone)+'</td></tr>').join('');
  $('macroRows').innerHTML=d.macro_events.map(x=>'<tr><td><b>'+x.currency+'</b></td><td>'+x.date+'</td><td>'+escapeHtml(x.event)+'</td><td>'+escapeHtml(x.result)+'</td><td>'+escapeHtml(x.interpretation)+'</td></tr>').join('');
  $('exoRows').innerHTML=d.exogenous.map(x=>'<div style="padding:8px 0;border-bottom:1px solid var(--line)"><b>'+escapeHtml(x.topic)+':</b> '+escapeHtml(x.detail)+'</div>').join('');
