@@ -108,7 +108,7 @@ jobs:
           curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/ingest/eurostat" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee eurostat-ingest.json
-          jq -e '.results | any(.indicator == "unemployment_rate" and .saved_or_updated > 0) and any(.indicator == "inflation" and .saved_or_updated > 0) and any(.indicator == "gdp_growth" and .saved_or_updated > 0)' eurostat-ingest.json
+          jq -e '.results | any(.indicator == "unemployment_rate" and .saved > 0) and any(.indicator == "inflation" and .saved > 0) and any(.indicator == "gdp_growth" and .saved > 0)' eurostat-ingest.json
 
       - name: Analyze EUR fundamentals and inflation
         env:
