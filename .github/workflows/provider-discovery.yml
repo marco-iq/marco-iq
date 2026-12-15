@@ -260,3 +260,28 @@ jobs:
               print("GEO",geo,"id",payload.get("id"),"size",payload.get("size"),
                     "value_count",len(values),"first_values",sample)
           PY
+
+  eurostat-current-series-discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify current EA21 HICP and GDP series
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, urllib.parse, urllib.request
+          base="https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/"
+          tests=[
+            ("HICP","prc_hicp_manr",{"freq":"M","unit":"RCH_A","coicop":"CP00","geo":"EA21"}),
+            ("GDP","namq_10_gdp",{"freq":"Q","unit":"CLV_PCH_PRE","na_item":"B1GQ","s_adj":"SCA","geo":"EA21"}),
+          ]
+          for label,dataset,filters in tests:
+              params={"lang":"en","format":"JSON","lastTimePeriod":"24",**filters}
+              url=base+dataset+"?"+urllib.parse.urlencode(params)
+              with urllib.request.urlopen(url,timeout=60) as r:
+                  payload=json.load(r)
+              values=payload.get("value",{})
+              times=payload.get("dimension",{}).get("time",{}).get("category",{}).get("index",{})
+              print(label,"size",payload.get("size"),"values",len(values),
+                    "time_periods",sorted(times.keys())[-5:] if isinstance(times,dict) else times)
+          PY
