@@ -559,6 +559,101 @@ def ingest_statcan(latest_n: int = 36):
         raise HTTPException(502, f"Statistics Canada ingestion failed ({type(exc).__name__}): {str(exc)[:240]}")
 
 
+ONS_SERIES = {
+    "inflation": {
+        "uri": "/economy/inflationandpriceindices/timeseries/d7g7/mm23",
+        "units": "Percent year over year",
+        "frequency": "Monthly",
+    },
+    "unemployment_rate": {
+        "uri": "/employmentandlabourmarket/peoplenotinwork/unemployment/timeseries/mgsx/lms",
+        "units": "Percent",
+        "frequency": "Monthly",
+    },
+}
+
+
+def _ons_period_date(label):
+    label = str(label or "").strip()
+    for fmt in ("%Y %b", "%Y %B"):
+        try:
+            return datetime.strptime(label, fmt).strftime("%Y-%m-01")
+        except ValueError:
+            pass
+    import re
+    match = re.fullmatch(r"(\\d{4}) Q([1-4])", label)
+    if match:
+        return f"{match.group(1)}-{(int(match.group(2))-1)*3+1:02d}-01"
+    match = re.fullmatch(r"(\\d{4})", label)
+    if match:
+        return f"{match.group(1)}-01-01"
+    return None
+
+
+@app.post("/data/ingest/ons", dependencies=[Depends(require_admin)])
+def ingest_ons():
+    """Import published UK CPI inflation and unemployment headline series from ONS."""
+    base = "https://api.beta.ons.gov.uk/v1/data"
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    results = []
+    saved = 0
+    try:
+        with httpx.Client(timeout=httpx.Timeout(40.0, connect=12.0),
+                          headers={"User-Agent": "MarcoIQ/1.0", "Accept": "application/json"}) as client:
+            for indicator, spec in ONS_SERIES.items():
+                response = client.get(base, params={"uri": spec["uri"]})
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, dict):
+                    raise ValueError(f"ONS returned an unexpected response for {indicator}")
+                rows = []
+                for key in ("months", "quarters", "years"):
+                    points = payload.get(key) or []
+                    if not isinstance(points, list):
+                        continue
+                    for point in points:
+                        if not isinstance(point, dict):
+                            continue
+                        period = _ons_period_date(point.get("date") or point.get("label"))
+                        try:
+                            value = float(point.get("value"))
+                        except (TypeError, ValueError):
+                            continue
+                        if period:
+                            rows.append((period, value))
+                # Keep the latest published observation per period and reject empty series.
+                rows = sorted({period: value for period, value in rows}.items())
+                if not rows:
+                    results.append({"indicator": indicator, "status": "no_observations"})
+                    continue
+                with db() as conn:
+                    for period, value in rows:
+                        conn.execute(text("""INSERT INTO macro_observations
+                            (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
+                            VALUES('GBP',:indicator,:date,:value,:units,:frequency,'UK Office for National Statistics',:url,:fetched)
+                            ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
+                            value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""), {
+                            "indicator": indicator, "date": period, "value": value,
+                            "units": spec["units"], "frequency": spec["frequency"],
+                            "url": "https://www.ons.gov.uk" + spec["uri"] + "/data",
+                            "fetched": fetched_at})
+                saved += len(rows)
+                results.append({"indicator": indicator, "status": "ok",
+                                "saved_or_updated": len(rows), "latest_observation": rows[-1][0]})
+        if saved == 0:
+            raise ValueError("ONS returned no usable observations for the configured headline series")
+        return {"currency": "GBP", "provider": "UK Office for National Statistics",
+                "saved_or_updated": saved, "results": results, "fetched_at": fetched_at,
+                "score_updates": False,
+                "note": "Official published CPI inflation and unemployment are stored as macro evidence. GBP score integration remains separate until a validated national-data analyzer is added."}
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, "ONS rejected a data request: " + str(exc.response.status_code))
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(502, "ONS data ingestion failed: " + str(exc))
+    except Exception as exc:
+        raise HTTPException(502, f"ONS data ingestion failed ({type(exc).__name__}): {str(exc)[:240]}")
+
+
 @app.post("/data/analyze/statcan", dependencies=[Depends(require_admin)])
 def analyze_statcan():
     """Update CAD fundamentals and inflation pillars from official monthly StatCan data."""
@@ -643,6 +738,12 @@ def national_data_catalog():
             "api": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/",
             "score_updates": False,
         }, {
+            "currency": "GBP", "provider": "UK Office for National Statistics", "geography": "United Kingdom",
+            "series": [{"cdid": "D7G7", "indicator": "inflation", "frequency": "Monthly", "units": "Percent year over year"},
+                       {"cdid": "MGSX", "indicator": "unemployment_rate", "frequency": "Monthly", "units": "Percent"}],
+            "api": "https://api.beta.ons.gov.uk/v1/data",
+            "score_updates": False,
+        }, {
             "currency": "CAD", "provider": "Statistics Canada Web Data Service", "geography": "Canada",
             "series": [{"vector_id": str(vector_id), **spec}
                        for vector_id, spec in STATCAN_VECTORS.items()],
@@ -652,13 +753,12 @@ def national_data_catalog():
             "score_update_method": "Separate /data/analyze/statcan endpoint updates CAD fundamentals and inflation pillars after sufficient observations are present.",
         }],
         "planned": [
-            {"currency": "GBP", "provider": "UK Office for National Statistics"},
             {"currency": "CHF", "provider": "Swiss Federal Statistical Office / SNB"},
             {"currency": "JPY", "provider": "Statistics Bureau of Japan / e-Stat"},
             {"currency": "AUD", "provider": "Australian Bureau of Statistics"},
             {"currency": "NZD", "provider": "Stats NZ"},
         ],
-        "note": "Eurostat observations are stored as evidence only. Statistics Canada observations feed a separate provisional CAD analyzer. Planned providers are not yet ingested.",
+        "note": "Eurostat and ONS observations are stored as evidence only. Statistics Canada observations feed a separate provisional CAD analyzer. Other planned providers are not yet ingested.",
     }
 
 
