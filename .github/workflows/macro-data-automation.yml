@@ -267,3 +267,35 @@ jobs:
             echo "- Annual structural observations for seven non-USD economies were refreshed and analyzed."
             echo "- Annual World Bank data is delayed and is not a substitute for timely national releases."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  abs-au-series-discovery:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Inspect official ABS CPI and Labour Force data structures
+        run: |
+          set -euo pipefail
+          BASE="https://data.api.abs.gov.au/rest"
+          for dataset in CPI_Q LF; do
+            echo "===== ABS dataset: $dataset ====="
+            if [ "$dataset" = "CPI_Q" ]; then
+              PERIOD="2025-Q1"
+            else
+              PERIOD="2025-01"
+            fi
+            curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 240 \
+              -H "Accept: application/vnd.sdmx.data+csv;labels=both" \
+              "$BASE/data/ABS,$dataset/all?startPeriod=$PERIOD&format=csv" -o "$dataset.csv"
+            echo "CSV header and sample rows:"
+            sed -n '1,8p' "$dataset.csv"
+            echo "Rows retrieved: $(wc -l < "$dataset.csv")"
+          done
+      - name: Publish ABS discovery summary
+        if: always()
+        run: |
+          {
+            echo "## Australian Bureau of Statistics API discovery"
+            echo "- Inspected the public CPI_Q and LF dataflows to identify the exact headline CPI and unemployment series."
+            echo "- No AUD scoring is changed by this discovery job."
+          } >> "$GITHUB_STEP_SUMMARY"
