@@ -34,17 +34,19 @@ jobs:
               rows = list(csv.DictReader(f))
           if dataset in ("CPI", "CPI_Q"):
               for r in rows:
-                  if "All groups" in r.get("INDEX", ""):
-                      print({k: r.get(k) for k in ("MEASURE","INDEX","TSEST","REGION","FREQ","TIME_PERIOD","OBS_VALUE","UNIT_MEASURE")})
+                  if ("All groups" in r.get("INDEX: Index", "") and
+                      "Australia" in r.get("REGION: Region", "") and
+                      r.get("FREQ: Frequency", "").startswith("M:")):
+                      print({k: r.get(k) for k in ("MEASURE: Measure","INDEX: Index","TSEST: Adjustment Type","REGION: Region","FREQ: Frequency","TIME_PERIOD: Time Period","OBS_VALUE","UNIT_MEASURE: Unit of Measure")})
           else:
               for r in rows:
-                  if (r.get("MEASURE", "").startswith("M13:") and
-                      r.get("SEX", "").startswith("3:") and
-                      r.get("AGE", "").startswith("1599:") and
-                      r.get("TSEST", "").startswith("20:") and
-                      r.get("REGION", "").startswith("1:") and
-                      r.get("FREQ", "").startswith("M:")):
-                      print({k: r.get(k) for k in ("MEASURE","SEX","AGE","TSEST","REGION","FREQ","TIME_PERIOD","OBS_VALUE")})
+                  if (r.get("MEASURE: Measure", "").startswith("M13:") and
+                      r.get("SEX: Sex", "").startswith("3:") and
+                      r.get("AGE: Age", "").startswith("1599:") and
+                      r.get("TSEST: Adjustment Type", "").startswith("20:") and
+                      r.get("REGION: Region", "").startswith("1:") and
+                      r.get("FREQ: Frequency", "").startswith("M:")):
+                      print({k: r.get(k) for k in ("MEASURE: Measure","SEX: Sex","AGE: Age","TSEST: Adjustment Type","REGION: Region","FREQ: Frequency","TIME_PERIOD: Time Period","OBS_VALUE")})
           PY
           done
   swiss-dataflow-discovery:
