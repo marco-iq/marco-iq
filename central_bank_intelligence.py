@@ -490,6 +490,123 @@ def build_router(engine, db_context, require_admin):
         return {"classified": saved, "results": output,
                 "warning": "Rule-based triage only. Verify the full official source before approving any score change."}
 
+    # Idempotency ledger: a qualifying official policy action may affect the
+    # central pillar once only. This deliberately excludes holds, speeches,
+    # projections and inferred forward guidance.
+    with db_context() as conn:
+        conn.execute(text("""CREATE TABLE IF NOT EXISTS central_bank_auto_applications (
+            item_key TEXT PRIMARY KEY, currency TEXT NOT NULL, decision TEXT NOT NULL,
+            score FLOAT NOT NULL, applied_at TEXT NOT NULL)"""))
+
+    @router.post("/central-banks/apply-high-confidence", dependencies=[Depends(require_admin)])
+    def apply_high_confidence_policy_actions():
+        """Apply only explicit, recent, fully extracted official rate hikes/cuts."""
+        now = datetime.now(timezone.utc)
+        with db_context() as conn:
+            rows = conn.execute(text("""SELECT n.item_key,n.currency,n.bank_name,n.title,n.link,
+                    n.published,c.category,c.decision,c.policy_rate,c.policy_rate_range,
+                    c.confidence,c.published_at,c.is_stale,c.review_state,
+                    d.body_text,d.extraction_status,d.final_url
+                FROM central_bank_news n
+                JOIN central_bank_classifications c ON c.item_key=n.item_key
+                JOIN central_bank_documents d ON d.item_key=n.item_key
+                LEFT JOIN central_bank_auto_applications a ON a.item_key=n.item_key
+                WHERE a.item_key IS NULL AND c.category='policy_decision'
+                  AND c.confidence >= 0.90 AND c.is_stale=FALSE
+                  AND d.extraction_status='ok' AND LENGTH(d.body_text) >= 500
+                  AND c.published_at IS NOT NULL
+                ORDER BY c.published_at DESC LIMIT 100""")).mappings().all()
+
+            candidates = []
+            for row in rows:
+                published = _published_date(row["published_at"])
+                if not published or (now - published).days > 60:
+                    continue
+                title = row["title"] or ""
+                body = row["body_text"] or ""
+                official_url = row["final_url"] or row["link"] or ""
+                if not _is_official_url(row["currency"], official_url):
+                    continue
+                # Require an unambiguous action phrase in the official headline,
+                # the same action in extracted official text, and a parsed new rate.
+                hike_title = re.search(
+                    r"\\b(?:raises?|increases?)\\s+(?:the\\s+)?(?:policy|cash|official cash|target|interest)\\s+rate\\b|\\brate hike\\b|\\bhikes? rates\\b",
+                    title, re.I)
+                cut_title = re.search(
+                    r"\\b(?:cuts?|lowers?|reduces?)\\s+(?:the\\s+)?(?:policy|cash|official cash|target|interest)\\s+rate\\b|\\brate cut\\b|\\bcuts? rates\\b",
+                    title, re.I)
+                decision = "hike" if hike_title and row["decision"] == "hike" else (
+                    "cut" if cut_title and row["decision"] == "cut" else None)
+                if not decision or (row["policy_rate"] is None and not row["policy_rate_range"]):
+                    continue
+                body_action = (
+                    re.search(r"\\b(?:raise|raises|raised|increase|increases|increased)\\b[^.]{0,180}\\b(?:policy|cash|official cash|target|interest) rate\\b", body, re.I)
+                    if decision == "hike" else
+                    re.search(r"\\b(?:cut|cuts|cutting|lower|lowers|lowered|reduce|reduces|reduced)\\b[^.]{0,180}\\b(?:policy|cash|official cash|target|interest) rate\\b", body, re.I)
+                )
+                if not body_action:
+                    continue
+                candidates.append((row, decision))
+            # Only the newest qualifying policy action per currency is applied.
+            newest = {}
+            for row, decision in candidates:
+                cur = row["currency"]
+                if cur not in newest:
+                    newest[cur] = (row, decision)
+
+            applied = []
+            for currency, (row, decision) in newest.items():
+                score = 1.0 if decision == "hike" else -1.0
+                applied_at = now.isoformat()
+                explanation = (
+                    f"Automated limited central-bank action signal: {row['bank_name']} "
+                    f"official policy-decision headline explicitly indicates a {decision}; "
+                    f"the full official document was successfully extracted and independently "
+                    f"matched the action wording. Published {row['published_at']}. "
+                    f"New policy rate: {row['policy_rate'] if row['policy_rate'] is not None else row['policy_rate_range']}. "
+                    f"Central pillar set to {score:+.1f}/5. This does not infer forward guidance, "
+                    f"market surprise, voting balance, or the expected path of rates."
+                )
+                existing = conn.execute(text(
+                    "SELECT pillars FROM scores WHERE currency=:currency"),
+                    {"currency": currency}).mappings().first()
+                if not existing:
+                    continue
+                import json
+                pillars = json.loads(existing["pillars"])
+                previous = sum(float(pillars.get(k, 0)) * weight for k, weight in
+                    {"fundamentals": .30, "central": .25, "yields": .20, "inflation": .15, "risk": .10}.items())
+                pillars["central"] = score
+                new_total = sum(max(-5, min(5, float(pillars.get(k, 0)))) * weight for k, weight in
+                    {"fundamentals": .30, "central": .25, "yields": .20, "inflation": .15, "risk": .10}.items())
+                conn.execute(text("""INSERT INTO central_bank_assessments
+                    (currency,bank_name,policy_rate,decision_date,decision,vote_split,guidance,
+                     balance_sheet_stance,market_expectation,score,explanation,source_name,source_url,assessed_at)
+                    VALUES(:currency,:bank_name,:policy_rate,:decision_date,:decision,'','unknown',
+                     'unknown','unknown',:score,:explanation,'Official central-bank automation',
+                     :source_url,:assessed_at)"""), {
+                    "currency": currency, "bank_name": row["bank_name"],
+                    "policy_rate": row["policy_rate"], "decision_date": published.date().isoformat(),
+                    "decision": decision, "score": score, "explanation": explanation,
+                    "source_url": row["final_url"] or row["link"], "assessed_at": applied_at})
+                conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+                    updated_at=:updated,explanation=:explanation WHERE currency=:currency"""), {
+                    "pillars": json.dumps(pillars), "previous": round(previous, 3),
+                    "updated": applied_at, "explanation": explanation, "currency": currency})
+                conn.execute(text("""INSERT INTO central_bank_auto_applications
+                    (item_key,currency,decision,score,applied_at)
+                    VALUES(:item_key,:currency,:decision,:score,:applied_at)"""), {
+                    "item_key": row["item_key"], "currency": currency,
+                    "decision": decision, "score": score, "applied_at": applied_at})
+                conn.execute(text("""UPDATE central_bank_classifications
+                    SET review_state='auto_applied_limited_action_signal'
+                    WHERE item_key=:item_key"""), {"item_key": row["item_key"]})
+                applied.append({"currency": currency, "bank_name": row["bank_name"],
+                    "decision": decision, "central_score": score, "new_total_score": round(new_total, 3),
+                    "item_key": row["item_key"], "source_url": row["final_url"] or row["link"]})
+        return {"applied": len(applied), "results": applied,
+            "policy": "Only recent, high-confidence, fully extracted official rate hikes/cuts with explicit headline and document confirmation are applied. Holds, speeches, projections, ambiguous items and inferred guidance remain review-only."}
+
     @router.get("/central-banks/diagnostics")
     def central_bank_diagnostics():
         """Summarize feed, extraction and classification coverage without exposing source text."""
