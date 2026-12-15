@@ -645,7 +645,7 @@ def build_router(engine, db_context, require_admin):
             "classified_total": classified_total,
             "classified_by_category": [dict(row) for row in classified_by_category],
             "recent_extraction_errors": [dict(row) for row in error_samples],
-            "note": "Diagnostics only. Classification remains review-only and does not change currency scores."
+            "note": "Diagnostics only. Classification is review-only; a separate guarded apply-high-confidence step can score only explicit, recent, fully extracted official rate hikes/cuts."
         }
 
     @router.get("/central-banks/intelligence")
