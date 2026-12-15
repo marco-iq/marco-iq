@@ -63,6 +63,18 @@ jobs:
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" \
             -H "Accept: application/json" | tee classification-result.json
 
+      - name: Apply tightly gated official policy actions to central-bank scores
+        shell: bash
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 3 --retry-all-errors --retry-delay 10 --max-time 180 \
+            -X POST "$API_URL/central-banks/apply-high-confidence" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" \
+            -H "Accept: application/json" | tee central-bank-score-result.json
+
       - name: Publish run summary
         if: always()
         shell: bash
@@ -71,5 +83,5 @@ jobs:
             echo "## Marco IQ central-bank automation"
             echo "- Feed collection, document extraction and classification were attempted."
             echo "- Results are available in the job logs."
-            echo "- Classifications remain review-only; this workflow does not change currency scores."
+            echo "- Only recent, high-confidence, fully extracted official rate hikes/cuts with exact headline and document confirmation may update the central-bank pillar. Other classifications remain review-only."
           } >> "$GITHUB_STEP_SUMMARY"
