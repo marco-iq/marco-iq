@@ -73,12 +73,15 @@ jobs:
           print("Swiss ILO unemployment latest:", rows[-1] if rows else "NO DATA")
           wb = load_workbook("swiss-cpi.xlsx", read_only=True, data_only=True)
           print("Swiss CPI workbook sheets:", wb.sheetnames)
-          for ws in wb.worksheets:
-              print("SHEET", ws.title, "dimensions", ws.max_row, ws.max_column)
-              for row in ws.iter_rows(min_row=1, max_row=min(15, ws.max_row), values_only=True):
-                  print(row)
-              start = max(1, ws.max_row - 8)
-              print("LATEST ROWS")
-              for row in ws.iter_rows(min_row=start, max_row=ws.max_row, values_only=True):
-                  print(row)
+          from datetime import datetime
+          ws = wb["Index_m"]
+          print("SHEET", ws.title, "dimensions", ws.max_row, ws.max_column)
+          print("CPI monthly headers:", list(next(ws.iter_rows(min_row=4, max_row=4, values_only=True))[:16]))
+          dated = []
+          for row in ws.iter_rows(min_row=5, values_only=True):
+              if isinstance(row[0], datetime):
+                  dated.append(row)
+          print("LATEST CPI monthly observations (date, 2025-base index, monthly %, annual %):")
+          for row in dated[-12:]:
+              print((row[0], row[12], row[13], row[14]))
           PY
