@@ -366,7 +366,7 @@ EUROSTAT_SERIES = {
     },
     "une_rt_m": {
         "indicator": "unemployment_rate", "frequency": "Monthly",
-        "params": {"freq": "M", "s_adj": "SA", "unit": "PC_ACT", "age": "Y15-74", "sex": "T", "geo": "EA"},
+        "params": {"freq": "M", "s_adj": "SA", "unit": "PC_ACT", "age": "TOTAL", "sex": "T", "geo": "EA21"},
         "units": "Percent of active population",
     },
     "namq_10_gdp": {
@@ -1419,7 +1419,7 @@ def national_data_catalog():
     return {
         "provider": "Official national statistical agencies",
         "available": [{
-            "currency": "EUR", "provider": "Eurostat", "geography": "EA floating-composition euro-area aggregate",
+            "currency": "EUR", "provider": "Eurostat", "geography": "EA floating aggregate for HICP/GDP; EA21 for unemployment",
             "series": [{"dataset": code, "indicator": spec["indicator"],
                         "frequency": spec["frequency"], "units": spec["units"]}
                        for code, spec in EUROSTAT_SERIES.items()],
