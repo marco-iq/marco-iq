@@ -108,6 +108,7 @@ jobs:
           curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/ingest/eurostat" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee eurostat-ingest.json
+          jq -e '.results | any(.indicator == "unemployment_rate" and .saved_or_updated > 0) and any(.indicator == "inflation" and .saved_or_updated > 0) and any(.indicator == "gdp_growth" and .saved_or_updated > 0)' eurostat-ingest.json
 
       - name: Analyze EUR fundamentals and inflation
         env:
@@ -118,7 +119,7 @@ jobs:
           curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/eurostat" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee eurostat-analysis.json
-          jq -e '.status == "updated" or .status == "insufficient_data"' eurostat-analysis.json
+          jq -e '.status == "updated"' eurostat-analysis.json
 
       - name: Publish Eurostat refresh summary
         if: always()
@@ -184,7 +185,7 @@ jobs:
           curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/ons" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee ons-analysis.json
-          jq -e '.status == "updated" or .status == "insufficient_data"' ons-analysis.json
+          jq -e '.status == "updated"' ons-analysis.json
 
       - name: Publish ONS refresh summary
         if: always()
@@ -326,7 +327,7 @@ jobs:
           curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/fso-ch" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee fso-ch-analysis.json
-          jq -e '.status == "updated" or .status == "insufficient_data"' fso-ch-analysis.json
+          jq -e '.status == "updated"' fso-ch-analysis.json
 
       - name: Publish Swiss FSO refresh summary
         if: always()
@@ -369,7 +370,7 @@ jobs:
           curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/abs" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee abs-au-analysis.json
-          jq -e '.status == "updated" or .status == "insufficient_data"' abs-au-analysis.json
+          jq -e '.status == "updated"' abs-au-analysis.json
 
       - name: Publish ABS refresh summary
         if: always()
@@ -412,7 +413,7 @@ jobs:
           curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/estat-jp" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee estat-jp-analysis.json
-          jq -e '.status == "updated" or .status == "insufficient_data"' estat-jp-analysis.json
+          jq -e '.status == "updated"' estat-jp-analysis.json
 
       - name: Publish Japan e-Stat refresh summary
         if: always()
@@ -455,7 +456,7 @@ jobs:
           curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
             -X POST "$API_URL/data/analyze/statsnz" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee statsnz-analysis.json
-          jq -e '.status == "updated" or .status == "insufficient_data"' statsnz-analysis.json
+          jq -e '.status == "updated"' statsnz-analysis.json
 
       - name: Publish Stats NZ refresh summary
         if: always()
