@@ -115,24 +115,54 @@ jobs:
         run: |
           test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
 
+      - name: Wait for deployed ONS backend and verify catalog
+        env:
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent --show-error --max-time 30 "$API_URL/data/national/catalog" -o national-catalog.json; then
+              if jq -e '.available[] | select(.currency == "GBP")' national-catalog.json >/dev/null; then
+                echo "GBP ONS connector is live in the deployed catalog."
+                break
+              fi
+            fi
+            if [ "$attempt" -eq 20 ]; then
+              echo "::error::Deployed backend did not expose the GBP ONS connector."
+              exit 1
+            fi
+            sleep 15
+          done
+
       - name: Refresh official UK CPI and unemployment series
         env:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 15 --max-time 300 \
+          curl --fail-with-body --silent --show-error --retry 3 --retry-delay 15 --max-time 300 \
             -X POST "$API_URL/data/ingest/ons" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee ons-ingest.json
           jq -e '.saved_or_updated > 0' ons-ingest.json
+
+      - name: Analyze GBP fundamentals and inflation
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          set -o pipefail
+          curl --fail-with-body --silent --show-error --retry 3 --retry-delay 10 --max-time 180 \
+            -X POST "$API_URL/data/analyze/ons" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee ons-analysis.json
+          jq -e '.status == "updated" or .status == "insufficient_data"' ons-analysis.json
 
       - name: Publish ONS refresh summary
         if: always()
         run: |
           {
             echo "## Marco IQ — Office for National Statistics"
-            echo "- Official UK CPI inflation and unemployment headline series were requested."
-            echo "- These observations are evidence-only until a validated GBP score analyzer is enabled."
+            echo "- Official UK CPI inflation and unemployment are ingested daily."
+            echo "- A provisional GBP fundamentals/inflation analyzer now runs after each successful import."
+            echo "- GDP remains the delayed annual World Bank baseline; yields and BoE expectations are separate pillars."
           } >> "$GITHUB_STEP_SUMMARY"
 
   statscan-canada-refresh:
