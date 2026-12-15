@@ -654,6 +654,79 @@ def ingest_ons():
         raise HTTPException(502, f"ONS data ingestion failed ({type(exc).__name__}): {str(exc)[:240]}")
 
 
+@app.post("/data/analyze/ons", dependencies=[Depends(require_admin)])
+def analyze_ons():
+    """Update GBP fundamentals and inflation pillars from official ONS data."""
+    with db() as conn:
+        unemployment = conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='GBP' AND indicator='unemployment_rate'
+              AND source='UK Office for National Statistics'
+            ORDER BY observation_date DESC LIMIT 3""")).mappings().all()
+        inflation = conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='GBP' AND indicator='inflation'
+              AND source='UK Office for National Statistics'
+            ORDER BY observation_date DESC LIMIT 4""")).mappings().all()
+        gdp = conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='GBP' AND indicator='gdp_growth' AND source='World Bank WDI'
+            ORDER BY observation_date DESC LIMIT 1""")).mappings().first()
+        if len(unemployment) < 2 or not inflation or not gdp:
+            return {"currency":"GBP","status":"insufficient_data",
+                    "requirements":{"monthly_unemployment_observations":2,
+                                    "monthly_cpi_inflation_observations":1,
+                                    "worldbank_gdp_observation":True},
+                    "available":{"unemployment":len(unemployment),
+                                 "inflation":len(inflation),"gdp":bool(gdp)},
+                    "score_updates":False}
+        latest_u=float(unemployment[0]["value"])
+        prior_u=float(unemployment[1]["value"])
+        delta_u=latest_u-prior_u
+        unemployment_signal=(2.0 if delta_u <= -0.5 else
+                             1.0 if delta_u <= -0.2 else
+                             -2.0 if delta_u >= 0.5 else
+                             -1.0 if delta_u >= 0.2 else 0.0)
+        gdp_value=float(gdp["value"])
+        gdp_signal=_growth_signal(gdp_value)
+        fundamentals=round((unemployment_signal+gdp_signal)/2.0,2)
+        latest_inflation=float(inflation[0]["value"])
+        # Bank of England 2% CPI target: this is policy pressure, not welfare.
+        inflation_signal=(2.0 if latest_inflation >= 3.5 else
+                          1.0 if latest_inflation >= 2.5 else
+                          0.0 if latest_inflation >= 1.5 else
+                          -1.0 if latest_inflation >= 1.0 else -2.0)
+        prior_inflation=float(inflation[1]["value"]) if len(inflation)>=2 else None
+        momentum=latest_inflation-prior_inflation if prior_inflation is not None else None
+        score_row=conn.execute(text("SELECT pillars FROM scores WHERE currency='GBP'")).mappings().first()
+        pillars=json.loads(score_row["pillars"]) if score_row else {k:0 for k in PILLARS}
+        previous=weighted(pillars)
+        pillars["fundamentals"]=fundamentals
+        pillars["inflation"]=inflation_signal
+        now=datetime.now(timezone.utc).isoformat()
+        explanation=(
+            "Provisional GBP national-data assessment. "
+            f"Fundamentals combine annual World Bank GDP growth ({gdp_value:.2f}% in {gdp['observation_date'][:4]}, "
+            f"signal {gdp_signal:+.1f}) and monthly ONS unemployment "
+            f"({latest_u:.2f}% versus {prior_u:.2f}%, signal {unemployment_signal:+.1f}). "
+            f"ONS headline CPI inflation is {latest_inflation:.2f}% y/y; policy-pressure signal "
+            f"{inflation_signal:+.1f} relative to the Bank of England's 2% target. "
+            + (f"Inflation changed {momentum:+.2f} percentage points from the prior month. "
+               if momentum is not None else "")
+            + "GDP remains annual and delayed; inflation measures potential policy pressure. "
+              "GBP yields, market expectations and central-bank guidance are assessed separately."
+        )
+        conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+            updated_at=:updated,explanation=:explanation WHERE currency='GBP'"""),{
+            "pillars":json.dumps(pillars),"previous":previous,"updated":now,
+            "explanation":explanation})
+        return {"currency":"GBP","status":"updated",
+                "fundamentals_score":fundamentals,"inflation_score":inflation_signal,
+                "previous_total_score":previous,"new_total_score":weighted(pillars),
+                "stance":stance(weighted(pillars)),
+                "signals":{"gdp_growth":gdp_signal,"unemployment_change":unemployment_signal},
+                "inflation_yoy":latest_inflation,"inflation_momentum_pp":momentum,
+                "explanation":explanation,
+                "warning":"Provisional rules-based score. GDP is annual World Bank data; this is not a full BoE expectations or yield-spread model."}
+
+
 @app.post("/data/analyze/statcan", dependencies=[Depends(require_admin)])
 def analyze_statcan():
     """Update CAD fundamentals and inflation pillars from official monthly StatCan data."""
@@ -742,7 +815,8 @@ def national_data_catalog():
             "series": [{"cdid": "D7G7", "indicator": "inflation", "frequency": "Monthly", "units": "Percent year over year"},
                        {"cdid": "MGSX", "indicator": "unemployment_rate", "frequency": "Monthly", "units": "Percent"}],
             "api": "https://api.beta.ons.gov.uk/v1/data",
-            "score_updates": False,
+            "score_updates": True,
+            "score_update_method": "Separate /data/analyze/ons endpoint updates GBP fundamentals and inflation pillars from official ONS monthly unemployment/CPI plus annual World Bank GDP.",
         }, {
             "currency": "CAD", "provider": "Statistics Canada Web Data Service", "geography": "Canada",
             "series": [{"vector_id": str(vector_id), **spec}
@@ -758,7 +832,7 @@ def national_data_catalog():
             {"currency": "AUD", "provider": "Australian Bureau of Statistics"},
             {"currency": "NZD", "provider": "Stats NZ"},
         ],
-        "note": "Eurostat and ONS observations are stored as evidence only. Statistics Canada observations feed a separate provisional CAD analyzer. Other planned providers are not yet ingested.",
+        "note": "Eurostat observations are evidence-only. ONS and Statistics Canada observations feed separate provisional GBP/CAD analyzers. Other planned providers are not yet ingested.",
     }
 
 
