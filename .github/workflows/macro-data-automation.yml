@@ -1,0 +1,99 @@
+name: Marco IQ Macro Data Automation
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+    - cron: "37 6 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marco-iq-macro-data
+  cancel-in-progress: false
+
+jobs:
+  fred-refresh-and-analysis:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 6 * * *' || github.event.schedule == '37 6 * * 0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate configuration
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+        run: |
+          test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
+
+      - name: Refresh FRED observations
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --retry-delay 15 --max-time 600 \
+            -X POST "$API_URL/data/ingest/fred" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee fred-ingest.json
+
+      - name: Analyze USD fundamentals
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          for endpoint in /data/analyze/fred /data/analyze/fred/inflation /data/analyze/fred/yields /data/analyze/fred/risk; do
+            echo "Running $endpoint"
+            curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 300 \
+              -X POST "$API_URL$endpoint" \
+              -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
+            echo
+          done
+
+      - name: Publish USD refresh summary
+        if: always()
+        run: |
+          {
+            echo "## Marco IQ — FRED refresh"
+            echo "- FRED observations and available USD analysis endpoints were attempted."
+            echo "- Review job output for endpoint failures; scoring remains limited to the indicators implemented in the backend."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  worldbank-weekly-baseline:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '37 6 * * 0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Validate configuration
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+        run: |
+          test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
+
+      - name: Refresh World Bank annual baselines
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          for currency in EUR GBP CHF JPY CAD AUD NZD; do
+            echo "Refreshing $currency"
+            curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 240 \
+              -X POST "$API_URL/data/ingest/worldbank?currency=$currency&start_year=2015" \
+              -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
+            echo
+          done
+
+      - name: Analyze World Bank baselines
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 300 \
+            -X POST "$API_URL/data/analyze/worldbank" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
+
+      - name: Publish weekly baseline summary
+        if: always()
+        run: |
+          {
+            echo "## Marco IQ — World Bank baseline"
+            echo "- Annual structural observations for seven non-USD economies were refreshed and analyzed."
+            echo "- Annual World Bank data is delayed and is not a substitute for timely national releases."
+          } >> "$GITHUB_STEP_SUMMARY"
