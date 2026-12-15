@@ -871,17 +871,18 @@ def ingest_abs():
                 if not rows:
                     results.append({"indicator":indicator,"status":"no_observations"})
                     continue
+                params=[{
+                    "indicator":indicator,"date":period,"value":value,
+                    "units":spec["units"],"frequency":spec["frequency"],
+                    "url":str(response.url),"fetched":fetched_at,
+                } for period,value in rows]
                 with db() as conn:
-                    for period,value in rows:
-                        conn.execute(text("""INSERT INTO macro_observations
-                            (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
-                            VALUES('AUD',:indicator,:date,:value,:units,:frequency,
-                            'Australian Bureau of Statistics Data API',:url,:fetched)
-                            ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
-                            value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""),{
-                            "indicator":indicator,"date":period,"value":value,
-                            "units":spec["units"],"frequency":spec["frequency"],
-                            "url":str(response.url),"fetched":fetched_at})
+                    conn.execute(text("""INSERT INTO macro_observations
+                        (currency,indicator,observation_date,value,units,frequency,source,source_url,fetched_at)
+                        VALUES('AUD',:indicator,:date,:value,:units,:frequency,
+                        'Australian Bureau of Statistics Data API',:url,:fetched)
+                        ON CONFLICT(currency,indicator,observation_date,source) DO UPDATE SET
+                        value=:value,units=:units,frequency=:frequency,source_url=:url,fetched_at=:fetched"""),params)
                 saved+=len(rows)
                 results.append({"indicator":indicator,"status":"ok",
                                 "saved_or_updated":len(rows),
