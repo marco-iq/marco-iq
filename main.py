@@ -525,11 +525,15 @@ def ingest_statcan(latest_n: int = 36):
         return {"currency": "CAD", "provider": "Statistics Canada Web Data Service",
                 "saved_or_updated": saved, "derived_inflation_observations": len(derived),
                 "fetched_at": fetched_at, "results": results, "score_updates": True,
-                "note": "Official CPI and unemployment observations are evidence-only. CPI year-over-year inflation is calculated from matched monthly index values. GDP and automatic CAD score analysis are not yet connected."}
+                "note": "CPI year-over-year inflation is derived from matched monthly index values. The separate CAD analyzer updates fundamentals and inflation after sufficient national observations and the World Bank GDP baseline are present."}
     except httpx.HTTPStatusError as exc:
         raise HTTPException(502, "Statistics Canada rejected the request: " + str(exc.response.status_code))
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise HTTPException(502, "Statistics Canada WDS ingestion failed: " + str(exc))
+    except Exception as exc:
+        # Keep provider/database failures visible to the admin workflow rather
+        # than returning an opaque server error. Do not expose credentials.
+        raise HTTPException(502, f"Statistics Canada ingestion failed ({type(exc).__name__}): {str(exc)[:240]}")
 
 
 @app.post("/data/analyze/statcan", dependencies=[Depends(require_admin)])
