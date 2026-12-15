@@ -366,7 +366,7 @@ EUROSTAT_SERIES = {
     },
     "une_rt_m": {
         "indicator": "unemployment_rate", "frequency": "Monthly",
-        "params": {"freq": "M", "s_adj": "SA", "unit": "PC_ACT", "age": "TOTAL", "sex": "T", "geo": "EA"},
+        "params": {"freq": "M", "s_adj": "SA", "unit": "PC_ACT", "age": "Y15-74", "sex": "T", "geo": "EA"},
         "units": "Percent of active population",
     },
     "namq_10_gdp": {
