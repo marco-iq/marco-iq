@@ -249,14 +249,14 @@ jobs:
           python - <<'PY'
           import json, urllib.parse, urllib.request
           base="https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/une_rt_m?"
-          for age in ("Y15-74","TOTAL"):
+          for geo in ("EA21","EA20","EA19","EA"):
               params={"lang":"en","format":"JSON","lastTimePeriod":"24","freq":"M",
-                      "s_adj":"SA","unit":"PC_ACT","age":age,"sex":"T","geo":"EA"}
+                      "s_adj":"SA","unit":"PC_ACT","age":"TOTAL","sex":"T","geo":geo}
               url=base+urllib.parse.urlencode(params)
               with urllib.request.urlopen(url,timeout=60) as r:
                   payload=json.load(r)
               values=payload.get("value",{})
               sample=list(values.items())[:5] if isinstance(values,dict) else values[:5]
-              print("AGE",age,"id",payload.get("id"),"size",payload.get("size"),
+              print("GEO",geo,"id",payload.get("id"),"size",payload.get("size"),
                     "value_count",len(values),"first_values",sample)
           PY
