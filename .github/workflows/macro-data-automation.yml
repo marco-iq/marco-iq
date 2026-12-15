@@ -287,9 +287,16 @@ jobs:
             curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 240 \
               -H "Accept: application/vnd.sdmx.data+csv;labels=both" \
               "$BASE/data/ABS,$dataset/all?startPeriod=$PERIOD&format=csv" -o "$dataset.csv"
-            echo "CSV header and sample rows:"
-            sed -n '1,8p' "$dataset.csv"
+            echo "CSV header:"
+            head -n 1 "$dataset.csv"
             echo "Rows retrieved: $(wc -l < "$dataset.csv")"
+            if [ "$dataset" = "CPI_Q" ]; then
+              echo "All Groups CPI candidates:"
+              grep -i "All groups" "$dataset.csv" | head -n 20 || true
+            else
+              echo "Australia total-person unemployment rate candidates:"
+              grep -i "Unemployment rate" "$dataset.csv" | grep -i "Persons" | grep -i "Total (age)" | grep -i "Australia" | head -n 30 || true
+            fi
           done
       - name: Publish ABS discovery summary
         if: always()
