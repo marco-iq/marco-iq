@@ -171,10 +171,14 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 15 --max-time 300 \
-            -X POST "$API_URL/data/ingest/ons" \
-            -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee ons-ingest.json
-          jq -e '.results | any(.indicator == "unemployment_rate" and .saved_or_updated > 0) and any(.indicator == "inflation" and .saved_or_updated > 0)' ons-ingest.json
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 120 \
+            -X POST "$API_URL/data/ingest/ons?series_name=inflation" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee ons-cpi-ingest.json
+          jq -e '.saved_or_updated > 0' ons-cpi-ingest.json
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 120 \
+            -X POST "$API_URL/data/ingest/ons?series_name=unemployment_rate" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee ons-unemployment-ingest.json
+          jq -e '.saved_or_updated > 0' ons-unemployment-ingest.json
 
       - name: Analyze GBP fundamentals and inflation
         env:
