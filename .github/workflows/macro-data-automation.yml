@@ -235,7 +235,7 @@ jobs:
           curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 15 --max-time 300 \
             -X POST "$API_URL/data/ingest/statcan?latest_n=36" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee statcan-ingest.json
-          jq -e '.results | any(.indicator == "unemployment_rate" and .saved_or_updated > 0) and any(.indicator == "inflation" and .saved_or_updated > 0)' statcan-ingest.json
+          jq -e '.results | any(.indicator == "unemployment_rate" and .saved_or_updated > 0) and .derived_inflation_observations > 0' statcan-ingest.json
 
       - name: Analyze CAD fundamentals and inflation
         env:
