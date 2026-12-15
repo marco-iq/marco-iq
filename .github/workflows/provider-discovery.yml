@@ -55,10 +55,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Inspect Swiss Stats Explorer dataflow catalogue
+      - name: Inspect official FSO unemployment JSON and CPI workbook
         run: |
           set -euo pipefail
-          URL="https://disseminate.stats.swiss/rest/dataflow/CH1/all?detail=allstubs"
-          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 240 "$URL" -o swiss-dataflows.xml
-          grep -i -E -B 2 -A 3 "consumer price|unemployment|labour market|labor market" swiss-dataflows.xml | head -n 120 || true
-          echo "Downloaded metadata bytes: $(wc -c < swiss-dataflows.xml)"
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 180 \
+            "https://dam-api.bfs.admin.ch/hub/api/dam/assets/36891043/master" -o swiss-unemployment.json
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 5 --max-time 180 \
+            "https://dam-api.bfs.admin.ch/hub/api/dam/assets/37071044/master" -o swiss-cpi.xlsx
+          python -m pip install --quiet openpyxl
+          python - <<'PY'
+          import json
+          from openpyxl import load_workbook
+          with open("swiss-unemployment.json", encoding="utf-8") as f:
+              payload = json.load(f)
+          rows = [r for r in payload.get("data", []) if r.get("category") == "seasonallyAdjustedValues"]
+          print("Swiss ILO unemployment latest:", rows[-1] if rows else "NO DATA")
+          wb = load_workbook("swiss-cpi.xlsx", read_only=True, data_only=True)
+          print("Swiss CPI workbook sheets:", wb.sheetnames)
+          for ws in wb.worksheets:
+              print("SHEET", ws.title, "dimensions", ws.max_row, ws.max_column)
+              for row in ws.iter_rows(min_row=1, max_row=min(15, ws.max_row), values_only=True):
+                  print(row)
+              start = max(1, ws.max_row - 8)
+              print("LATEST ROWS")
+              for row in ws.iter_rows(min_row=start, max_row=ws.max_row, values_only=True):
+                  print(row)
+          PY
