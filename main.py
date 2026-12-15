@@ -581,10 +581,10 @@ def _ons_period_date(label):
         except ValueError:
             pass
     import re
-    match = re.fullmatch(r"(\\d{4}) Q([1-4])", label)
+    match = re.fullmatch(r"(\d{4}) Q([1-4])", label)
     if match:
         return f"{match.group(1)}-{(int(match.group(2))-1)*3+1:02d}-01"
-    match = re.fullmatch(r"(\\d{4})", label)
+    match = re.fullmatch(r"(\d{4})", label)
     if match:
         return f"{match.group(1)}-01-01"
     return None
