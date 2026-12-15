@@ -39,7 +39,7 @@ jobs:
             if curl --fail --silent --show-error --max-time 30 "$API_URL/health" -o health.json &&
                curl --fail --silent --show-error --max-time 30 "$API_URL/data/national/catalog" -o national-catalog.json; then
               if jq -e '.live_data_connected == true' health.json >/dev/null &&
-                 jq -e '([.available[].currency] | index("GBP") != null) and ([.available[].currency] | index("CAD") != null) and ([.available[].currency] | index("CHF") != null) and ([.available[].currency] | index("AUD") != null)' national-catalog.json >/dev/null; then
+                 jq -e '([.available[].currency] | index("GBP") != null) and ([.available[].currency] | index("CAD") != null) and ([.available[].currency] | index("CHF") != null) and ([.available[].currency] | index("AUD") != null) and ([.available[].currency] | index("JPY") != null)' national-catalog.json >/dev/null; then
                 echo "Latest backend is live and GBP/CAD/CHF/AUD connectors are deployed."
                 exit 0
               fi
@@ -365,8 +365,51 @@ jobs:
             echo "- AUD yields and RBA expectations remain separate pillars."
           } >> "$GITHUB_STEP_SUMMARY"
 
+  estat-jp-refresh:
+    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline]
+    if: >-
+      always() &&
+      needs.fred-refresh-and-analysis.result == 'success' &&
+      (needs.worldbank-weekly-baseline.result == 'success' ||
+       (github.event_name == 'schedule' && github.event.schedule == '17 6 * * *'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Import official Japan CPI and unemployment
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
+          set -o pipefail
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 240 \
+            -X POST "$API_URL/data/ingest/estat-jp" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee estat-jp-ingest.json
+          jq -e '.saved_or_updated > 0' estat-jp-ingest.json
+
+      - name: Analyze JPY fundamentals and inflation
+        env:
+          MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          set -o pipefail
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 180 \
+            -X POST "$API_URL/data/analyze/estat-jp" \
+            -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json" | tee estat-jp-analysis.json
+          jq -e '.status == "updated" or .status == "insufficient_data"' estat-jp-analysis.json
+
+      - name: Publish Japan e-Stat refresh summary
+        if: always()
+        run: |
+          {
+            echo "## Marco IQ — Japan Statistics Dashboard / e-Stat"
+            echo "- Monthly all-items CPI and seasonally adjusted unemployment are imported."
+            echo "- The provisional JPY analyzer combines these with the annual World Bank GDP baseline."
+            echo "- JPY yields and BOJ expectations remain separate pillars."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   score-history-after-national-analysis:
-    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline, ons-uk-refresh, statscan-canada-refresh, fso-ch-refresh, abs-au-refresh]
+    needs: [fred-refresh-and-analysis, worldbank-weekly-baseline, ons-uk-refresh, statscan-canada-refresh, fso-ch-refresh, abs-au-refresh, estat-jp-refresh]
     if: >-
       always() &&
       (needs.fred-refresh-and-analysis.result == 'success' ||
@@ -374,7 +417,8 @@ jobs:
        needs.ons-uk-refresh.result == 'success' ||
        needs.statscan-canada-refresh.result == 'success' ||
        needs.fso-ch-refresh.result == 'success' ||
-       needs.abs-au-refresh.result == 'success')
+       needs.abs-au-refresh.result == 'success' ||
+       needs.estat-jp-refresh.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
