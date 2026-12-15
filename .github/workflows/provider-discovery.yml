@@ -180,7 +180,30 @@ jobs:
             "https://www.stats.govt.nz/indicators/unemployment-rate/" -o statsnz-unemployment.html
           python - <<'PY'
           from html.parser import HTMLParser
-          import re, os
+          import re, os, csv, json, html
+          month_map={"Mar":3,"Jun":6,"Sep":9,"Sept":9,"Dec":12}
+          def extract(raw,row_label):
+              decoded=html.unescape(raw)
+              for match in re.finditer(r'"GraphCsvData"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"',decoded,re.S):
+                  try:
+                      csv_text=json.loads('"'+match.group(1)+'"')
+                  except (TypeError,ValueError):
+                      continue
+                  table=list(csv.reader(csv_text.splitlines()))
+                  if not table: continue
+                  headers=table[0]
+                  target=next((r for r in table[1:] if r and r[0].strip()==row_label),None)
+                  if target is None: continue
+                  out=[]
+                  for label,value in zip(headers[1:],target[1:]):
+                      try:
+                          month_text,year_text=label.strip().split("-")
+                          date=f"{2000+int(year_text):04d}-{month_map[month_text]:02d}-01"
+                          out.append((date,float(value)))
+                      except (KeyError,TypeError,ValueError):
+                          pass
+                  if out: return sorted(out)
+              return []
           class Page(HTMLParser):
               def __init__(self):
                   super().__init__(); self.links=[]; self.tables=[]; self.in_table=False; self.in_row=False; self.in_cell=False; self.cell=[]; self.row=[]
@@ -212,4 +235,6 @@ jobs:
               print("CSV LINKS",[(h,t) for h,t in p.links if "csv" in (h+" "+t).lower()][:30])
               print("LATEST TABLE ROWS",[r for r in p.tables if any(k in " ".join(r).lower() for k in ("sept-26","september 2026","5.7","3.7"))][-20:])
               print("TEXT MATCHES",re.findall(r".{0,80}(?:September 2026|Sept-26|5\.7|3\.7).{0,100}",raw,re.I)[:15])
+              row_label="CPI all groups (annual)" if "cpi" in name else "Total"
+              print("PARSED STATS NZ SERIES",name,row_label,extract(raw,row_label)[-5:])
           PY
