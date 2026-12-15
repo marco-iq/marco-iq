@@ -39,11 +39,12 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error \
+          curl --fail --silent --show-error \
             --retry 5 --retry-all-errors --retry-delay 10 --max-time 300 \
             -X POST "$API_URL/central-banks/ingest" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" \
-            -H "Accept: application/json" | tee ingest-result.json
+            -H "Accept: application/json" --output ingest-result.json
+            cat ingest-result.json
 
       - name: Extract official announcement documents
         shell: bash
@@ -52,11 +53,12 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error \
+          curl --fail --silent --show-error \
             --retry 3 --retry-all-errors --retry-delay 10 --max-time 600 \
             -X POST "$API_URL/central-banks/fetch-full?status=new&limit=100" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" \
-            -H "Accept: application/json" | tee extraction-result.json
+            -H "Accept: application/json" --output extraction-result.json
+            cat extraction-result.json
 
       - name: Classify announcements for review
         shell: bash
@@ -65,11 +67,12 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error \
+          curl --fail --silent --show-error \
             --retry 3 --retry-all-errors --retry-delay 10 --max-time 300 \
             -X POST "$API_URL/central-banks/classify?status=new&limit=500" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" \
-            -H "Accept: application/json" | tee classification-result.json
+            -H "Accept: application/json" --output classification-result.json
+            cat classification-result.json
 
       - name: Apply tightly gated official policy actions to central-bank scores
         shell: bash
@@ -78,11 +81,12 @@ jobs:
           API_URL: https://marco-iq.onrender.com
         run: |
           set -o pipefail
-          curl --fail-with-body --silent --show-error \
+          curl --fail --silent --show-error \
             --retry 3 --retry-all-errors --retry-delay 10 --max-time 180 \
             -X POST "$API_URL/central-banks/apply-high-confidence" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" \
-            -H "Accept: application/json" | tee central-bank-score-result.json
+            -H "Accept: application/json" --output central-bank-score-result.json
+            cat central-bank-score-result.json
 
       - name: Save score history after central-bank changes
         shell: bash
@@ -90,7 +94,7 @@ jobs:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
           API_URL: https://marco-iq.onrender.com
         run: |
-          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 180 \
+          curl --fail --silent --show-error --retry 3 --retry-all-errors --retry-delay 10 --max-time 180 \
             -X POST "$API_URL/scores/snapshot" \
             -H "X-Admin-Key: $MARCO_ADMIN_KEY" -H "Accept: application/json"
 
