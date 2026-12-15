@@ -65,3 +65,30 @@ jobs:
           for row in dated[-12:]:
               print((row[0], row[12], row[13], row[14]))
           PY
+
+  estat-indicator-discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Find public e-Stat dashboard CPI and unemployment indicator codes
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, urllib.parse, urllib.request
+          base = "https://dashboard.e-stat.go.jp/api/1.0/Json/getIndicatorInfo?"
+          for term in ("Unemployment rate", "Consumer Price Index", "CPI"):
+              url = base + urllib.parse.urlencode({"Lang":"EN","SearchIndicatorWord":term})
+              with urllib.request.urlopen(url, timeout=60) as response:
+                  payload = json.load(response)
+              root = payload.get("GET_META_INDICATOR_INF", {})
+              meta = root.get("METADATA_INF", {}).get("CLASS_INF", {}).get("CLASS_OBJ", [])
+              print("SEARCH", term, "status", root.get("RESULT",{}).get("status"))
+              for item in meta[:20]:
+                  print("INDICATOR", item.get("@code"), item.get("@name"))
+                  for series in item.get("CLASS", [])[:15]:
+                      print("SERIES", series.get("cycle",{}).get("@code"),
+                            series.get("RegionalRank",{}).get("@code"),
+                            series.get("IsSeasonal",{}).get("@code"),
+                            series.get("@fromDate"), series.get("@toDate"),
+                            series.get("@unit"), series.get("@statName"))
+          PY
