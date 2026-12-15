@@ -280,13 +280,29 @@ jobs:
             echo "CSV header:"
             head -n 1 "$dataset.csv"
             echo "Rows retrieved: $(wc -l < "$dataset.csv")"
-            if [ "$dataset" = "CPI_Q" ]; then
-              echo "All Groups CPI candidates:"
-              grep -i "All groups" "$dataset.csv" | head -n 20 || true
-            else
-              echo "Australia total-person unemployment rate candidates:"
-              grep -i "Unemployment rate" "$dataset.csv" | grep -i "Persons" | grep -i "Total (age)" | grep -i "Australia" | head -n 30 || true
-            fi
+            python - "$dataset" <<'PY'
+          import csv, sys
+          dataset = sys.argv[1]
+          with open(dataset + ".csv", newline="", encoding="utf-8-sig") as f:
+              rows = list(csv.DictReader(f))
+          if dataset == "CPI_Q":
+              print("All-groups CPI series for the national weighted-average region:")
+              for r in rows:
+                  if ("All groups" in r.get("INDEX", "") and
+                      r.get("REGION", "").startswith("50:") and
+                      r.get("FREQ", "").startswith("Q:")):
+                      print({k: r.get(k) for k in ("MEASURE","INDEX","TSEST","REGION","FREQ","TIME_PERIOD","OBS_VALUE","UNIT_MEASURE")})
+          else:
+              print("National seasonally-adjusted unemployment series:")
+              for r in rows:
+                  if (r.get("MEASURE", "").startswith("M13:") and
+                      r.get("SEX", "").startswith("3:") and
+                      r.get("AGE", "").startswith("1599:") and
+                      r.get("TSEST", "").startswith("20:") and
+                      r.get("REGION", "").startswith("1:") and
+                      r.get("FREQ", "").startswith("M:")):
+                      print({k: r.get(k) for k in ("MEASURE","SEX","AGE","TSEST","REGION","FREQ","TIME_PERIOD","OBS_VALUE")})
+          PY
           done
       - name: Publish ABS discovery summary
         if: always()
