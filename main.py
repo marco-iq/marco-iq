@@ -365,7 +365,7 @@ EUROSTAT_SERIES = {
     },
     "une_rt_m": {
         "indicator": "unemployment_rate", "frequency": "Monthly",
-        "params": {"freq": "M", "unit": "PC_ACT", "age": "Y15-74", "sex": "T", "geo": "EA"},
+        "params": {"freq": "M", "s_adj": "SA", "unit": "PC_ACT", "age": "TOTAL", "sex": "T", "geo": "EA"},
         "units": "Percent of active population",
     },
     "namq_10_gdp": {
@@ -1423,7 +1423,8 @@ def national_data_catalog():
                         "frequency": spec["frequency"], "units": spec["units"]}
                        for code, spec in EUROSTAT_SERIES.items()],
             "api": "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/",
-            "score_updates": False,
+            "score_updates": True,
+            "score_update_method": "Separate /data/analyze/eurostat endpoint updates EUR fundamentals and inflation from monthly unemployment/HICP and quarterly GDP.",
         }, {
             "currency": "GBP", "provider": "UK Office for National Statistics", "geography": "United Kingdom",
             "series": [{"cdid": "D7G7", "indicator": "inflation", "frequency": "Monthly", "units": "Percent year over year"},
@@ -1470,7 +1471,7 @@ def national_data_catalog():
             "score_update_method": "Separate /data/analyze/statsnz endpoint updates NZD fundamentals and inflation from official quarterly CPI/unemployment indicators plus annual World Bank GDP.",
         }],
         "planned": [],
-        "note": "Eurostat observations are evidence-only. ONS, Statistics Canada, Swiss FSO, ABS, Japan Statistics Dashboard and Stats NZ observations feed separate provisional GBP/CAD/CHF/AUD/JPY/NZD analyzers.",
+        "note": "Eurostat, ONS, Statistics Canada, Swiss FSO, ABS, Japan Statistics Dashboard and Stats NZ observations feed separate provisional EUR/GBP/CAD/CHF/AUD/JPY/NZD analyzers.",
     }
 
 
@@ -1515,8 +1516,84 @@ def ingest_eurostat():
         raise HTTPException(502, "Eurostat data ingestion failed: " + str(exc))
     return {"currency": "EUR", "provider": "Eurostat", "saved_or_updated": saved,
             "fetched_at": fetched_at, "results": results,
-            "score_updates": False,
-            "note": "Euro-area aggregate statistics are stored as evidence only. No currency score is changed automatically."}
+            "score_updates": True,
+            "note": "Eurostat HICP inflation, monthly unemployment and quarterly GDP feed the provisional EUR analyzer."}
+
+
+@app.post("/data/analyze/eurostat", dependencies=[Depends(require_admin)])
+def analyze_eurostat():
+    """Update EUR fundamentals and inflation pillars from official Eurostat data."""
+    with db() as conn:
+        unemployment=conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='EUR' AND indicator='unemployment_rate' AND source='Eurostat'
+            ORDER BY observation_date DESC LIMIT 3""")).mappings().all()
+        inflation=conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='EUR' AND indicator='inflation' AND source='Eurostat'
+            ORDER BY observation_date DESC LIMIT 4""")).mappings().all()
+        gdp=conn.execute(text("""SELECT observation_date,value FROM macro_observations
+            WHERE currency='EUR' AND indicator='gdp_growth' AND source='Eurostat'
+            ORDER BY observation_date DESC LIMIT 1""")).mappings().first()
+        if len(unemployment)<2 or not inflation or not gdp:
+            return {"currency":"EUR","status":"insufficient_data",
+                    "requirements":{"monthly_unemployment_observations":2,
+                                    "monthly_hicp_inflation_observations":1,
+                                    "quarterly_gdp_observation":True},
+                    "available":{"unemployment":len(unemployment),
+                                 "inflation":len(inflation),"gdp":bool(gdp)},
+                    "score_updates":False}
+        latest_u=float(unemployment[0]["value"])
+        prior_u=float(unemployment[1]["value"])
+        delta_u=latest_u-prior_u
+        unemployment_signal=(2.0 if delta_u<=-0.5 else
+                             1.0 if delta_u<=-0.2 else
+                             -2.0 if delta_u>=0.5 else
+                             -1.0 if delta_u>=0.2 else 0.0)
+        gdp_value=float(gdp["value"])
+        # Eurostat GDP input is quarterly q/q growth, not annual y/y growth.
+        gdp_signal=(2.0 if gdp_value>=1.0 else
+                    1.0 if gdp_value>=0.3 else
+                    0.0 if gdp_value>=0.0 else
+                    -2.0 if gdp_value<=-1.0 else
+                    -1.0 if gdp_value<=-0.3 else 0.0)
+        fundamentals=round((unemployment_signal+gdp_signal)/2.0,2)
+        latest_inflation=float(inflation[0]["value"])
+        # ECB 2% medium-term target: this measures policy pressure.
+        inflation_signal=(2.0 if latest_inflation>=3.5 else
+                          1.0 if latest_inflation>=2.5 else
+                          0.0 if latest_inflation>=1.5 else
+                          -1.0 if latest_inflation>=1.0 else -2.0)
+        prior_inflation=float(inflation[1]["value"]) if len(inflation)>=2 else None
+        momentum=latest_inflation-prior_inflation if prior_inflation is not None else None
+        score_row=conn.execute(text("SELECT pillars FROM scores WHERE currency='EUR'")).mappings().first()
+        pillars=json.loads(score_row["pillars"]) if score_row else {k:0 for k in PILLARS}
+        previous=weighted(pillars)
+        pillars["fundamentals"]=fundamentals
+        pillars["inflation"]=inflation_signal
+        now=datetime.now(timezone.utc).isoformat()
+        explanation=(
+            "Provisional EUR national-data assessment. "
+            f"Euro-area quarterly GDP growth is {gdp_value:.2f}% q/q in {gdp['observation_date'][:7]} "
+            f"(signal {gdp_signal:+.1f}); monthly unemployment is {latest_u:.2f}% versus "
+            f"{prior_u:.2f}% (signal {unemployment_signal:+.1f}). "
+            f"Eurostat HICP inflation is {latest_inflation:.2f}% y/y; policy-pressure signal "
+            f"{inflation_signal:+.1f} relative to the ECB's 2% medium-term target. "
+            + (f"Inflation changed {momentum:+.2f} percentage points from the prior month. "
+               if momentum is not None else "")
+            + "Euro-area aggregate data is used; national member-state dispersion, EUR yields and ECB guidance "
+              "are assessed separately."
+        )
+        conn.execute(text("""UPDATE scores SET pillars=:pillars,previous_score=:previous,
+            updated_at=:updated,explanation=:explanation WHERE currency='EUR'"""),{
+            "pillars":json.dumps(pillars),"previous":previous,"updated":now,
+            "explanation":explanation})
+        return {"currency":"EUR","status":"updated",
+                "fundamentals_score":fundamentals,"inflation_score":inflation_signal,
+                "previous_total_score":previous,"new_total_score":weighted(pillars),
+                "stance":stance(weighted(pillars)),
+                "signals":{"gdp_growth_qoq":gdp_signal,"unemployment_change":unemployment_signal},
+                "inflation_yoy":latest_inflation,"inflation_momentum_pp":momentum,
+                "explanation":explanation,
+                "warning":"Provisional rules-based score using euro-area aggregates. It is not a full ECB expectations or yield-spread model."}
 
 
 def _growth_signal(value):
