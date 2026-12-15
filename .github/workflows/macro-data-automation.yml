@@ -114,6 +114,15 @@ jobs:
         run: |
           test -n "$MARCO_ADMIN_KEY" || { echo "::error::Missing MARCO_ADMIN_KEY repository secret"; exit 1; }
 
+      - name: Verify deployed backend and national-data route
+        env:
+          API_URL: https://marco-iq.onrender.com
+        run: |
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --max-time 90 "$API_URL/health"
+          echo
+          curl --fail-with-body --silent --show-error --retry 2 --retry-all-errors --retry-delay 10 --max-time 90 "$API_URL/data/national/catalog"
+          echo
+
       - name: Refresh Statistics Canada CPI and unemployment
         env:
           MARCO_ADMIN_KEY: ${{ secrets.MARCO_ADMIN_KEY }}
