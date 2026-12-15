@@ -1,65 +1,100 @@
 # Marco IQ — Institutional Macro Intelligence
 
-Marco IQ is an FX macro scorecard for USD, EUR, GBP, CHF, JPY, CAD, AUD and NZD.
+Marco IQ is an institutional-style macro FX dashboard covering the eight major currencies and all 28 major FX pairs.
 
-## Current repository layout
-- `index.html`: static dashboard for Netlify.
-- `main.py`: FastAPI backend. Uses Supabase PostgreSQL when `DATABASE_URL` is configured; otherwise uses a local SQLite file for development.
-- `requirements.txt`: Python dependencies.
-- `render.yaml`: Render deployment blueprint.
+## Live services
 
-## Deploy the backend
+- Dashboard: https://marco-iq.github.io/marco-iq/
+- FastAPI backend: https://marco-iq.onrender.com
+- Health: https://marco-iq.onrender.com/health
+- Data status: https://marco-iq.onrender.com/data/status
+- National provider catalog: https://marco-iq.onrender.com/data/national/catalog
+- Automation runs: https://github.com/marco-iq/marco-iq/actions
 
-1. Create a Supabase project.
-2. In Supabase, open **Connect** and copy the **Session pooler** PostgreSQL connection string. Use the session pooler for Render's IPv4 network. Replace the password placeholder with the database password you created. Keep this value private.
-3. In Render, choose **New → Blueprint**, connect the `marco-iq/marco-iq` GitHub repository, and deploy the Blueprint. Render reads `render.yaml`.
-4. When prompted, paste the Supabase connection string into `DATABASE_URL`. Render generates `MARCO_ADMIN_KEY` automatically. Do not put either secret in GitHub or the public website.
-5. After deployment, open the Render service URL plus `/health`. It should report `status: ok` and `database: postgresql`.
+The frontend is a static GitHub Pages site. The backend runs on Render and stores observations, scores, evidence and score history in PostgreSQL.
 
-Render's free web service can spin down after inactivity, so the first request after a quiet period may take a little longer.
+## Automated official data coverage
 
-## Connect the Netlify dashboard
+The macro-data workflow checks official providers daily. It imports new releases when they become available; it does not stream live market prices.
 
-1. Open the deployed Netlify Marco IQ website.
-2. In the header, enter the Render service base URL (for example, `https://your-service.onrender.com`) in **Backend API URL**.
-3. Enter the generated `MARCO_ADMIN_KEY` in **Backend admin key**.
-4. Press **Connect backend**. Scores and evidence should load from the shared database.
+| Currency | Official source | Automatically imported inputs |
+|---|---|---|
+| USD | FRED | CPI/core CPI, labour, GDP, retail sales, industrial production, policy rate, yields and risk indicators |
+| EUR | Eurostat | Euro-area HICP, unemployment and quarterly GDP |
+| GBP | UK Office for National Statistics | CPI and unemployment |
+| CAD | Statistics Canada | CPI and unemployment |
+| CHF | Swiss Federal Statistical Office | Monthly CPI and quarterly seasonally adjusted ILO unemployment |
+| AUD | Australian Bureau of Statistics | All Groups CPI and seasonally adjusted unemployment |
+| JPY | Statistics Bureau of Japan / Statistics Dashboard | Monthly all-items CPI and seasonally adjusted unemployment |
+| NZD | Stats NZ | Quarterly all-groups CPI and seasonally adjusted unemployment |
 
-The admin key is kept in the current browser tab's session storage and is sent only to the backend for protected score/evidence writes. Do not share it.
+World Bank annual GDP is refreshed weekly and provides a delayed structural baseline for non-USD currencies where higher-frequency national GDP is not connected. Some national analyzers therefore combine monthly or quarterly CPI/labour data with annual GDP.
 
-## API endpoints
-- `GET /health` — service and database health.
-- `GET /scores` — eight currency scores.
-- `PUT /scores/{currency}` — save a currency score (requires `X-Admin-Key`).
-- `GET /evidence` — evidence register.
-- `POST /evidence` — add evidence (requires `X-Admin-Key`).
-- `GET /pairs` — 28 relative currency pairs.
+Official central-bank RSS/Atom feeds are checked every 30 minutes. Automatic central-bank score changes are deliberately restricted to clear, recent, high-confidence official rate hikes/cuts with verified full-text extraction. Speeches, guidance, voting details and ambiguous announcements remain in the evidence/review workflow rather than being blindly scored.
 
-## Data integrity
-The system currently stores manually researched scores and evidence. It does **not** fetch live prices, an economic calendar, official economic releases, or central-bank data automatically. Do not treat it as an automated live macro feed or as a trade signal. Automatic data ingestion and scheduled/event-driven updates are a later development phase.
+## Scoring framework
 
+The weighted currency score uses five pillars:
 
-## Phase 2: FRED macro observations
+- Economic fundamentals: 30%
+- Central-bank policy: 25%
+- Interest rates and yields: 20%
+- Inflation and employment momentum: 15%
+- Geopolitics and risk sentiment: 10%
 
-The backend now includes a first read-only macro data ingestion provider for USD indicators using the Federal Reserve Bank of St. Louis FRED API. Supported series include headline/core CPI, unemployment, nonfarm payrolls, average hourly earnings, real GDP, retail sales, industrial production and the federal funds rate.
+Scores use a -5 to +5 pillar scale. The national statistical analyzers currently update fundamentals and inflation pillars. Central-bank automation applies only the narrowly gated policy-rate actions described above. USD has broader FRED-based scoring, including yields and risk indicators.
 
-1. Create a FRED API key from the official FRED website.
-2. In the Render service environment, add `FRED_API_KEY` as a secret. Do not put the key in GitHub or the browser dashboard.
-3. After deployment, check `/data/catalog` to confirm the provider is configured.
-4. Use the protected `POST /data/ingest/fred` endpoint with the `X-Admin-Key` header. Optional query parameters are repeated `series_ids` values and `start_date=YYYY-MM-DD`. With no series IDs, all supported series are fetched.
-5. Read stored observations from `GET /data/observations`, optionally filtered by `currency` and `indicator`.
+The 28-pair tab calculates the relative macro score as base-currency score minus quote-currency score. The simpler cross matrix focuses on the 21 non-USD crosses. Neither is an entry signal, probability forecast or expected-pips estimate.
 
-FRED ingestion stores source, units, frequency, observation date and fetch timestamp. It does not yet automatically alter currency scores; analyst interpretation and score-change audit remain separate until the next development phase. FRED API access is subject to its terms and rate limits.
+## Automation workflows
 
-## Phase 3: Provisional USD fundamentals scoring
+- `.github/workflows/macro-data-automation.yml`: daily official data refresh, weekly World Bank baseline, currency analysis and score-history snapshots.
+- `.github/workflows/central-bank-automation.yml`: official central-bank feed ingestion, extraction, classification and guarded rate-action scoring every 30 minutes.
+- `.github/workflows/backend-validation.yml`: Python syntax/compile validation.
+- `.github/workflows/deploy-pages.yml`: deploys the static dashboard when website files change.
 
-The protected `POST /data/analyze/fred` endpoint calculates a provisional USD fundamentals pillar score from stored FRED observations for payrolls, unemployment, real GDP, retail sales and industrial production. It compares growth rates and labour-market direction using transparent threshold rules, updates the USD fundamentals pillar, preserves the other pillars, and records the previous total score and explanation.
+Macro scoring jobs are serialized to avoid concurrent writes to the shared Render database. The workflow waits for the expected provider catalog and a healthy live backend before refreshing data. It fails a provider job if its required series or score analysis is missing.
 
-Call it from `/docs` using the `X-Admin-Key` header. It has no request body. Run `POST /data/ingest/fred` first. This is an initial rules-based component, not a full macro model: CPI, Fed policy, yields, market expectations, risk and all non-USD currencies are not yet scored automatically. Review the returned signals and explanation before relying on the score.
+## Important limitations
 
+- Coverage is still partial. Some national GDP inputs are annual World Bank observations, and CHF/NZD labour-market inputs are quarterly.
+- EUR data is the floating-composition euro-area aggregate, not a separate national model for every euro-area member.
+- Non-USD yield curves, market-implied policy expectations and all central-bank forward-guidance effects are not yet fully modeled.
+- COT positioning, live price structure, volatility confirmation and execution rules are not fully connected. No GREEN trade signal is authorized until those layers are validated.
+- Official release calendars and market prices are not streamed tick by tick. Scheduled checks retrieve new published observations.
+- Macro scores are provisional analytical inputs. Verify source data, revisions, market pricing and risk before making trading decisions.
 
-## Phase 4: official national-release connector (first rollout)
+## Backend API
 
-The first national-statistics connector is Eurostat for the euro-area aggregate. `GET /data/national/catalog` lists the connector and planned official providers. The protected `POST /data/ingest/eurostat` endpoint retrieves monthly HICP inflation, monthly unemployment and quarterly real GDP growth observations from Eurostat and stores them in `macro_observations` with the provider, source URL, reporting period and fetch timestamp. The daily GitHub Actions macro workflow calls this endpoint automatically. The connector uses Eurostat's floating-composition euro-area aggregate so the composition follows the euro area as it changes.
+Public read endpoints:
+- `GET /health`
+- `GET /scores`
+- `GET /pairs`
+- `GET /evidence`
+- `GET /data/status`
+- `GET /data/catalog`
+- `GET /data/national/catalog`
+- `GET /data/observations`
+- `GET /scores/history?days=30`
 
-These observations are evidence only: this first connector does not alter the EUR score. Eurostat publishes free machine-readable data and updates its datasets twice daily when new data or structural changes are available. The next rollout is to add equivalent official releases for GBP, CHF, JPY, CAD, AUD and NZD. Until those adapters are deployed, their World Bank observations remain annual structural baselines, not timely national-release coverage.
+Protected admin endpoints use the `X-Admin-Key` header:
+- `POST /data/ingest/fred`, `POST /data/analyze/fred`
+- `POST /data/ingest/eurostat`, `POST /data/analyze/eurostat`
+- `POST /data/ingest/ons`, `POST /data/analyze/ons`
+- `POST /data/ingest/statcan`, `POST /data/analyze/statcan`
+- `POST /data/ingest/fso-ch`, `POST /data/analyze/fso-ch`
+- `POST /data/ingest/abs`, `POST /data/analyze/abs`
+- `POST /data/ingest/estat-jp`, `POST /data/analyze/estat-jp`
+- `POST /data/ingest/statsnz`, `POST /data/analyze/statsnz`
+- `POST /data/ingest/worldbank`, `POST /data/analyze/worldbank`
+- `POST /scores/snapshot`
+
+## Deployment and secrets
+
+- Frontend: GitHub Pages, deployed from `index.html` and `institutional-review.json`.
+- Backend: Render FastAPI service.
+- Database: PostgreSQL.
+- Render environment: `DATABASE_URL`, `MARCO_ADMIN_KEY`, and `FRED_API_KEY`.
+- GitHub Actions repository secret: `MARCO_ADMIN_KEY`.
+
+Keep all secrets in the hosting provider or GitHub Actions secrets. Never commit them to the repository, embed them in the static website or share them publicly. Render's free service may spin down after inactivity, so its first request after a quiet period can take longer.
