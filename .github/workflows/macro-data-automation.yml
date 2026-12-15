@@ -37,10 +37,12 @@ jobs:
           set -euo pipefail
           for attempt in $(seq 1 30); do
             if curl --fail --silent --show-error --max-time 30 "$API_URL/health" -o health.json &&
-               curl --fail --silent --show-error --max-time 30 "$API_URL/data/national/catalog" -o national-catalog.json; then
+               curl --fail --silent --show-error --max-time 30 "$API_URL/data/national/catalog" -o national-catalog.json &&
+               curl --fail --silent --show-error --max-time 30 "$API_URL/data/catalog" -o fred-catalog.json; then
               if jq -e '.live_data_connected == true' health.json >/dev/null &&
-                 jq -e '([.available[].currency] | index("GBP") != null) and ([.available[].currency] | index("CAD") != null) and ([.available[].currency] | index("CHF") != null) and ([.available[].currency] | index("AUD") != null) and ([.available[].currency] | index("JPY") != null) and ([.available[].currency] | index("NZD") != null) and ([.available[] | select(.currency == "EUR" and .score_updates == true)] | length > 0) and ([.available[].currency] | index("NZD") != null)' national-catalog.json >/dev/null; then
-                echo "Latest backend is live and GBP/CAD/CHF/AUD connectors are deployed."
+                 jq -e '([.available[].currency] | index("GBP") != null) and ([.available[].currency] | index("CAD") != null) and ([.available[].currency] | index("CHF") != null) and ([.available[].currency] | index("AUD") != null) and ([.available[].currency] | index("JPY") != null) and ([.available[].currency] | index("NZD") != null) and ([.available[] | select(.currency == "EUR" and .score_updates == true)] | length > 0)' national-catalog.json >/dev/null &&
+                 jq -e '([.series[].series_id] | index("IRLTLT01USM156N") != null) and ([.series[].series_id] | index("IRLTLT01DEM156N") != null) and ([.series[].series_id] | index("IRLTLT01GBM156N") != null) and ([.series[].series_id] | index("IRLTLT01CAM156N") != null) and ([.series[].series_id] | index("IRLTLT01CHM156N") != null) and ([.series[].series_id] | index("IRLTLT01AUM156N") != null) and ([.series[].series_id] | index("IRLTLT01JPM156N") != null) and ([.series[].series_id] | index("IRLTLT01NZM156N") != null)' fred-catalog.json >/dev/null; then
+                echo "Latest backend is live and all national and OECD 10-year yield series are deployed."
                 exit 0
               fi
             fi
